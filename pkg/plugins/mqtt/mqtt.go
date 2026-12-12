@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	mqttclient "github.com/eclipse/paho.mqtt.golang"
@@ -61,6 +62,9 @@ type MQTT struct {
 
 	client mqttclient.Client
 	log    *slog.Logger
+
+	latest map[int]*model.BodyMetric
+	mu     sync.Mutex
 }
 
 // New creates an MQTT plugin from the application configuration.
@@ -73,6 +77,7 @@ func New(cfg config.Config) plugins.Plugin {
 		password: c.Password,
 		model:    cfg.Device,
 		log:      slog.With("plugin", "MQTT"),
+		latest:   map[int]*model.BodyMetric{},
 	}
 
 	p.client = mqttclient.NewClient(
@@ -176,20 +181,36 @@ func (p *MQTT) broadcastAutoDiscover(person *model.PersonMetrics) error {
 	return nil
 }
 
-// ParseData publishes the latest measurement of a person.
+// ParseData stores and publishes the latest measurement of a person.
 func (p *MQTT) ParseData(person *model.PersonMetrics) error {
 	p.log.Info("Parsing new data", "person_id", person.Person, "name", person.Name)
 
-	return p.sendLastMetric(person)
-}
-
-func (p *MQTT) sendLastMetric(person *model.PersonMetrics) error {
 	lastMetric := person.LastMetric()
 	if lastMetric == nil {
 		return nil
 	}
 
-	identifier := strings.ToLower(fmt.Sprintf("%s_person_%d", p.model, person.Person))
+	p.mu.Lock()
+
+	p.latest[person.Person] = lastMetric
+
+	p.mu.Unlock()
+
+	return p.sendLastMetric(person.Person)
+}
+
+func (p *MQTT) sendLastMetric(personID int) error {
+	p.mu.Lock()
+
+	lastMetric := p.latest[personID]
+
+	p.mu.Unlock()
+
+	if lastMetric == nil {
+		return nil
+	}
+
+	identifier := strings.ToLower(fmt.Sprintf("%s_person_%d", p.model, personID))
 	stateTopic := fmt.Sprintf("homeassistant/sensor/%s/state", identifier)
 
 	j, err := json.Marshal(*lastMetric)
@@ -224,7 +245,7 @@ func (p *MQTT) InitializeData(person *model.PersonMetrics) error {
 		defer ticker.Stop()
 
 		for range ticker.C {
-			if err := p.sendLastMetric(person); err != nil {
+			if err := p.sendLastMetric(person.Person); err != nil {
 				p.log.Error("Error sending periodic metric", "err", err)
 			}
 		}

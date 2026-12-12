@@ -75,7 +75,7 @@ func (m *Monitor) initPersons() {
 
 		m.persons[c.ID] = person
 
-		m.plugins.InitializeData(person)
+		m.plugins.InitializeData(snapshot(person))
 	}
 }
 
@@ -202,9 +202,7 @@ func (m *Monitor) debounce() {
 
 		person.Updated = false
 
-		snapshot := *person
-		snapshot.BodyMetrics = maps.Clone(person.BodyMetrics)
-		updated = append(updated, &snapshot)
+		updated = append(updated, snapshot(person))
 	}
 
 	m.mu.Unlock()
@@ -213,4 +211,12 @@ func (m *Monitor) debounce() {
 		m.log.Info("Person updated, calling all plugins", "person_id", person.Person, "name", person.Name)
 		m.plugins.ParseData(person)
 	}
+}
+
+// snapshot returns a copy of the person and its metrics that is safe to use outside the monitor lock.
+func snapshot(person *model.PersonMetrics) *model.PersonMetrics {
+	clone := *person
+	clone.BodyMetrics = maps.Clone(person.BodyMetrics)
+
+	return &clone
 }
