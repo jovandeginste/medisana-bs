@@ -82,6 +82,7 @@ func (m *Monitor) connect(ctx context.Context, filter ble.AdvFilter) (ble.Client
 	scanCtx = ble.WithSigHandler(scanCtx, cancel)
 
 	connected := make(chan struct{})
+	defer close(connected)
 
 	hang := make(chan struct{}, 1)
 
@@ -93,20 +94,52 @@ func (m *Monitor) connect(ctx context.Context, filter ble.AdvFilter) (ble.Client
 
 	m.log.Info("connecting...")
 
-	cln, err := ble.Connect(scanCtx, filter)
+	// Run ble.Connect in its own goroutine: the library can block forever on its
+	// internal channel when the scan context is cancelled before an advertisement
+	// arrives, so the watchdog must be able to give up on it.
+	var (
+		result = make(chan connectResult)
+		abort  = make(chan struct{})
+	)
 
-	close(connected)
+	defer close(abort)
 
-	if err != nil {
+	go func() {
+		client, err := ble.Connect(scanCtx, filter)
+
 		select {
-		case <-hang:
-			return nil, errBluetoothHang
-		default:
-			return nil, fmt.Errorf("scan timeout: %w", err)
+		case result <- connectResult{client: client, err: err}:
+		case <-abort:
+			if client != nil {
+				if err := client.CancelConnection(); err != nil {
+					m.log.Warn("Could not cancel abandoned connection", "err", err)
+				}
+			}
 		}
-	}
+	}()
 
-	return cln, nil
+	select {
+	case res := <-result:
+		if res.err != nil {
+			select {
+			case <-hang:
+				return nil, errBluetoothHang
+			default:
+				return nil, fmt.Errorf("scan timeout: %w", res.err)
+			}
+		}
+
+		return res.client, nil
+	case <-hang:
+		return nil, errBluetoothHang
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+type connectResult struct {
+	client ble.Client
+	err    error
 }
 
 func (m *Monitor) handleConnection(ctx context.Context, cln ble.Client) error {
