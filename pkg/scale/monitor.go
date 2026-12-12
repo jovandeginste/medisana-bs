@@ -42,7 +42,9 @@ func New(cfg config.Config, manager *plugins.Manager, log *slog.Logger) *Monitor
 func (m *Monitor) Run(ctx context.Context) error {
 	m.done = ctx.Done()
 
-	m.initPersons()
+	if err := m.initPersons(); err != nil {
+		return err
+	}
 
 	go m.parseMetrics(ctx)
 
@@ -56,7 +58,7 @@ func (m *Monitor) Run(ctx context.Context) error {
 }
 
 // initPersons loads the history of every configured person and notifies the plugins.
-func (m *Monitor) initPersons() {
+func (m *Monitor) initPersons() error {
 	for name, c := range m.cfg.People {
 		person := &model.PersonMetrics{
 			Person:      c.ID,
@@ -66,7 +68,7 @@ func (m *Monitor) initPersons() {
 
 		metrics, err := model.ImportCSV(m.cfg.CSVDir, c.ID)
 		if err != nil {
-			m.log.Warn("Could not import CSV history", "person_id", c.ID, "name", name, "err", err)
+			return fmt.Errorf("import CSV history for %q: %w", name, err)
 		}
 
 		person.ImportBodyMetrics(metrics)
@@ -77,6 +79,8 @@ func (m *Monitor) initPersons() {
 
 		m.plugins.InitializeData(snapshot(person))
 	}
+
+	return nil
 }
 
 func (m *Monitor) parseMetrics(ctx context.Context) {

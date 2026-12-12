@@ -38,6 +38,12 @@ func TestParseData(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	require.Len(t, lines, 2)
 
+	// Only the real file may remain; the temporary file is renamed.
+	entries, err := os.ReadDir(outDir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "2.csv", entries[0].Name())
+
 	// Metrics are written in chronological order.
 	assert.True(t, strings.HasPrefix(lines[0], "100,Jo,"), "first line: %s", lines[0])
 	assert.True(t, strings.HasPrefix(lines[1], "200,Jo,"), "second line: %s", lines[1])

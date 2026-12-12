@@ -2,7 +2,9 @@
 package csv
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -50,14 +52,43 @@ func (p *CSV) ParseData(person *model.PersonMetrics) error {
 		return fmt.Errorf("create CSV dir: %w", err)
 	}
 
-	f, err := os.Create(csvFile)
+	tmp, err := os.CreateTemp(filepath.Dir(csvFile), "."+filepath.Base(csvFile)+".*")
 	if err != nil {
-		return fmt.Errorf("create CSV file %s: %w", csvFile, err)
+		return fmt.Errorf("create temporary CSV file: %w", err)
 	}
-	defer f.Close()
 
-	if err := gocsv.MarshalWithoutHeaders(&metrics, f); err != nil {
+	tmpName := tmp.Name()
+	closed := false
+
+	defer func() {
+		if !closed {
+			if err := tmp.Close(); err != nil {
+				p.log.Warn("Could not close temporary CSV file", "err", err)
+			}
+		}
+
+		if err := os.Remove(tmpName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			p.log.Warn("Could not remove temporary CSV file", "err", err)
+		}
+	}()
+
+	if err := gocsv.MarshalWithoutHeaders(&metrics, tmp); err != nil {
 		return fmt.Errorf("write CSV file %s: %w", csvFile, err)
+	}
+
+	if err := tmp.Chmod(0o644); err != nil {
+		return fmt.Errorf("chmod temporary CSV file: %w", err)
+	}
+
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temporary CSV file: %w", err)
+	}
+
+	closed = true
+
+	// Replace the old file only after the new one is completely written.
+	if err := os.Rename(tmpName, csvFile); err != nil {
+		return fmt.Errorf("replace CSV file %s: %w", csvFile, err)
 	}
 
 	return nil
