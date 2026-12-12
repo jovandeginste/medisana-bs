@@ -88,7 +88,7 @@ func TestLoad(t *testing.T) {
 }
 
 func TestLoadDefaults(t *testing.T) {
-	cfg, err := config.Load(writeConfig(t, `device = "bs410"`), config.New())
+	cfg, err := config.Load(writeConfig(t, "device = \"bs410\"\ndeviceID = \"AA:BB:CC:DD:EE:FF\"\n\n[people.Test]\nID = 1\n"), config.New())
 	require.NoError(t, err)
 
 	assert.Equal(t, 30*time.Second, cfg.ScanDuration.AsTimeDuration())
@@ -96,6 +96,11 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, "./csv", cfg.CSVDir)
 	assert.Equal(t, 0, cfg.TimeOffset)
 	assert.False(t, cfg.FakeIt)
+}
+
+func TestLoadRejectsInvalidConfig(t *testing.T) {
+	_, err := config.Load(writeConfig(t, `device = "bs410"`), config.New())
+	require.Error(t, err)
 }
 
 func TestLoadInvalidDuration(t *testing.T) {
@@ -135,4 +140,52 @@ func TestEnvironmentOverrides(t *testing.T) {
 
 	assert.Equal(t, "AA:BB:CC:DD:EE:FF", cfg.DeviceID)
 	assert.Equal(t, 5*time.Second, cfg.ScanDuration.AsTimeDuration())
+}
+
+func TestValidate(t *testing.T) {
+	valid := config.Config{
+		DeviceID:     "AA:BB:CC:DD:EE:FF",
+		ScanDuration: config.Duration{Duration: 30 * time.Second},
+		Sub:          config.Duration{Duration: 15 * time.Second},
+		People:       map[string]config.PersonConfig{"Leen": {ID: 1}},
+	}
+	require.NoError(t, valid.Validate())
+
+	tests := []struct {
+		name   string
+		mutate func(*config.Config)
+		want   string
+	}{
+		{"missing device ID", func(c *config.Config) { c.DeviceID = "" }, "deviceID"},
+		{"fake without device ID", func(c *config.Config) { c.DeviceID = ""; c.FakeIt = true }, ""},
+		{"zero scan duration", func(c *config.Config) { c.ScanDuration = config.Duration{} }, "scanDuration"},
+		{"negative sub", func(c *config.Config) { c.Sub = config.Duration{Duration: -time.Second} }, "sub"},
+		{"no people", func(c *config.Config) { c.People = nil }, "people"},
+		{"bad person ID", func(c *config.Config) {
+			c.People = map[string]config.PersonConfig{"X": {ID: 9}}
+		}, "ID must be between"},
+		{"duplicate person ID", func(c *config.Config) {
+			c.People = map[string]config.PersonConfig{"A": {ID: 1}, "B": {ID: 1}}
+		}, "share ID"},
+		{"negative mail metrics", func(c *config.Config) {
+			c.Plugins = map[string]config.PluginConfig{"mail": {Metrics: -1}}
+		}, "Metrics"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := valid
+			tt.mutate(&cfg)
+
+			err := cfg.Validate()
+			if tt.want == "" {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
 }

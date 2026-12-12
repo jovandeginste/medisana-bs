@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -11,7 +12,10 @@ import (
 	"github.com/spf13/viper"
 )
 
-const envPrefix = "MEDISANA_BS"
+const (
+	envPrefix   = "MEDISANA_BS"
+	maxPersonID = 8
+)
 
 // Duration is a time.Duration that can be unmarshalled from strings like "30s".
 type Duration struct {
@@ -112,7 +116,50 @@ func Load(path string, v *viper.Viper) (Config, error) {
 		}
 	}
 
+	if err := cfg.Validate(); err != nil {
+		return Config{}, fmt.Errorf("invalid configuration: %w", err)
+	}
+
 	return cfg, nil
+}
+
+// Validate checks that the configuration can be used.
+func (c Config) Validate() error {
+	if !c.FakeIt && c.DeviceID == "" {
+		return errors.New("deviceID is required")
+	}
+
+	if c.ScanDuration.AsTimeDuration() <= 0 {
+		return errors.New("scanDuration must be positive")
+	}
+
+	if c.Sub.AsTimeDuration() < 0 {
+		return errors.New("sub must not be negative")
+	}
+
+	if len(c.People) == 0 {
+		return errors.New("no people configured")
+	}
+
+	seen := make(map[int]string, len(c.People))
+
+	for name, person := range c.People {
+		if person.ID < 1 || person.ID > maxPersonID {
+			return fmt.Errorf("person %q: ID must be between 1 and %d", name, maxPersonID)
+		}
+
+		if other, exists := seen[person.ID]; exists {
+			return fmt.Errorf("people %q and %q share ID %d", other, name, person.ID)
+		}
+
+		seen[person.ID] = name
+	}
+
+	if mail, ok := c.Plugins["mail"]; ok && mail.Metrics < 0 {
+		return errors.New("mail Metrics must not be negative")
+	}
+
+	return nil
 }
 
 // applyOverrides lets explicitly set flags and environment variables win from the file.
