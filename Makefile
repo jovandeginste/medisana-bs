@@ -12,9 +12,10 @@ build: generate
 	go build -mod vendor -trimpath -ldflags "$(ldflags)" -o $(build_dir)/$(bin)$(EXT) ./cmd/$(bin)
 
 # Generate the templ views.
+# The tool is always built for the host platform, even when cross compiling.
 generate:
 	mkdir -p bin
-	go -C tools build -o ../bin/templ github.com/a-h/templ/cmd/templ
+	GOOS= GOARCH= GOARM= go -C tools build -o ../bin/templ github.com/a-h/templ/cmd/templ
 	./bin/templ generate
 
 test:
