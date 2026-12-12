@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/jovandeginste/medisana-bs/pkg/config"
 )
 
 const (
@@ -38,6 +40,47 @@ func execute(t *testing.T, stdin string, args ...string) (string, error) {
 	err := cmd.Execute()
 
 	return out.String(), err
+}
+
+func TestFlagOverrides(t *testing.T) {
+	configFile := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(configFile, []byte(`
+device = "bs410"
+deviceID = "11:22:33:44:55:66"
+scanDuration = "30s"
+sub = "15s"
+csvDir = "./csv"
+timeOffset = 0
+fakeit = false
+
+[people.Test]
+ID = 2
+`), 0o600))
+
+	cmd := newRootCommand()
+	require.NoError(t, cmd.ParseFlags([]string{
+		"--device", "other-device",
+		"--device-id", "AA:BB:CC:DD:EE:FF",
+		"--scan-duration", "45s",
+		"--sub", "10s",
+		"--csv-dir", "/tmp/override",
+		"--time-offset", "42",
+		"--fakeit",
+	}))
+
+	v, err := newViper(cmd)
+	require.NoError(t, err)
+
+	cfg, err := config.Load(configFile, v)
+	require.NoError(t, err)
+
+	assert.Equal(t, "other-device", cfg.Device)
+	assert.Equal(t, "AA:BB:CC:DD:EE:FF", cfg.DeviceID)
+	assert.Equal(t, 45*time.Second, cfg.ScanDuration.AsTimeDuration())
+	assert.Equal(t, 10*time.Second, cfg.Sub.AsTimeDuration())
+	assert.Equal(t, "/tmp/override", cfg.CSVDir)
+	assert.Equal(t, 42, cfg.TimeOffset)
+	assert.True(t, cfg.FakeIt)
 }
 
 func TestDecodeArguments(t *testing.T) {
@@ -123,7 +166,7 @@ ID = 2
 	cmd.SetErr(&out)
 	cmd.SetArgs([]string{"--config", configFile})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 
 	cmd.SetContext(ctx)

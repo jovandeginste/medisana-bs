@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 
 	"github.com/jovandeginste/medisana-bs/pkg/config"
 	"github.com/jovandeginste/medisana-bs/pkg/plugins"
@@ -70,10 +71,9 @@ func newRootCommand() *cobra.Command {
 }
 
 func run(cmd *cobra.Command, opts options) error {
-	v := config.New()
-
-	if err := v.BindPFlags(cmd.Flags()); err != nil {
-		return fmt.Errorf("bind flags: %w", err)
+	v, err := newViper(cmd)
+	if err != nil {
+		return err
 	}
 
 	cfg, err := config.Load(opts.configFile, v)
@@ -92,6 +92,33 @@ func run(cmd *cobra.Command, opts options) error {
 	}
 
 	return nil
+}
+
+// newViper binds the command line flags to the configuration keys.
+// The configuration keys do not contain dashes, so every flag is bound explicitly.
+func newViper(cmd *cobra.Command) (*viper.Viper, error) {
+	bindings := []struct {
+		flag string
+		key  string
+	}{
+		{"device", "device"},
+		{"device-id", "deviceid"},
+		{"scan-duration", "scanduration"},
+		{"sub", "sub"},
+		{"csv-dir", "csvdir"},
+		{"time-offset", "timeoffset"},
+		{"fakeit", "fakeit"},
+	}
+
+	v := config.New()
+
+	for _, binding := range bindings {
+		if err := v.BindPFlag(binding.key, cmd.Flags().Lookup(binding.flag)); err != nil {
+			return nil, fmt.Errorf("bind --%s: %w", binding.flag, err)
+		}
+	}
+
+	return v, nil
 }
 
 func setupLogger(level string) error {
