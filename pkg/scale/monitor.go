@@ -127,6 +127,18 @@ func (m *Monitor) updatePerson(update model.Person) {
 	person.Age = update.Age
 	person.Size = update.Size
 	person.Activity = update.Activity
+
+	// Earlier measurements may have been stored before the size was known.
+	if update.Size > 0 {
+		for timestamp, metric := range person.BodyMetrics {
+			if metric.Weight <= 0 {
+				continue
+			}
+
+			metric.Bmi = bmi(metric.Weight, update.Size)
+			person.BodyMetrics[timestamp] = metric
+		}
+	}
 }
 
 func (m *Monitor) updateBody(update model.Body) {
@@ -189,10 +201,14 @@ func (m *Monitor) updateWeight(update model.Weight) {
 	bodyMetric.Name = person.Name
 
 	if bodyMetric.Weight > 0 && person.Size > 0 {
-		bodyMetric.Bmi = bodyMetric.Weight / float32(math.Pow(float64(person.Size)/100, 2))
+		bodyMetric.Bmi = bmi(bodyMetric.Weight, person.Size)
 	}
 
 	person.BodyMetrics[update.Timestamp] = bodyMetric
+}
+
+func bmi(weight float32, size int) float32 {
+	return weight / float32(math.Pow(float64(size)/100, 2))
 }
 
 // debounce sends all updated people to the plugins.
