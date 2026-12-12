@@ -23,7 +23,7 @@ which win over the configuration file.
 
 ## Build
 
-All dependencies are vendored, so no network access is needed to build:
+Requires Go 1.27 or newer. All dependencies are vendored, so no network access is needed to build:
 
 ```sh
 make build

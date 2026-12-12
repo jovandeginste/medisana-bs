@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // FailIfUnmatchedStructTags indicates whether it is considered an error when there is an unmatched
@@ -47,17 +48,36 @@ type Normalizer func(string) string
 
 type ErrorHandler func(*csv.ParseError) bool
 
-// normalizeName function initially set to a nop Normalizer.
-var normalizeName = DefaultNameNormalizer()
+// headerNormalization is the Normalizer in use together with the struct infos
+// built with it. SetHeaderNormalizer replaces both at once, so it is safe to
+// call while other goroutines are reading or writing CSV.
+type headerNormalization struct {
+	normalize   Normalizer
+	structInfos sync.Map
+}
+
+// currentHeaderNormalization holds a *headerNormalization, initially with a nop Normalizer.
+var currentHeaderNormalization atomic.Value
+
+func init() {
+	currentHeaderNormalization.Store(&headerNormalization{normalize: DefaultNameNormalizer()})
+}
+
+func loadHeaderNormalization() *headerNormalization {
+	return currentHeaderNormalization.Load().(*headerNormalization)
+}
+
+func normalizeName(name string) string {
+	return loadHeaderNormalization().normalize(name)
+}
 
 // DefaultNameNormalizer is a nop Normalizer.
 func DefaultNameNormalizer() Normalizer { return func(s string) string { return s } }
 
 // SetHeaderNormalizer sets the normalizer used to normalize struct and header field names.
 func SetHeaderNormalizer(f Normalizer) {
-	normalizeName = f
-	// Need to clear the cache hen the header normalizer changes.
-	structInfoCache = sync.Map{}
+	// The struct infos are rebuilt from scratch, as they hold normalized names.
+	currentHeaderNormalization.Store(&headerNormalization{normalize: f})
 }
 
 // --------------------------------------------------------------------------
@@ -149,7 +169,18 @@ func MarshalBytes(in interface{}) (out []byte, err error) {
 	return bufferString.Bytes(), nil
 }
 
-// Marshal returns the CSV in writer from the interface.
+// MarshalBytesWithoutHeaders returns the CSV bytes from the interface.
+func MarshalBytesWithoutHeaders(in interface{}) (out []byte, err error) {
+	bufferString := bytes.NewBuffer(out)
+	if err := MarshalWithoutHeaders(in, bufferString); err != nil {
+		return nil, err
+	}
+	return bufferString.Bytes(), nil
+}
+
+// Marshal writes the rows in a slice or array to out.
+// A slice or array of interface values must be non-empty. Its rows must be
+// structs or pointers to structs with the same CSV columns in the same order.
 func Marshal(in interface{}, out io.Writer) (err error) {
 	writer := getCSVWriter(out)
 	return writeTo(writer, in, false)
@@ -162,11 +193,13 @@ func MarshalWithoutHeaders(in interface{}, out io.Writer) (err error) {
 }
 
 // MarshalChan returns the CSV read from the channel.
+// All rows must produce the same column names in the same order as the first row.
 func MarshalChan(c <-chan interface{}, out CSVWriter) error {
 	return writeFromChan(out, c, false)
 }
 
 // MarshalChanWithoutHeaders returns the CSV read from the channel.
+// The column names and order must match the first row, as in MarshalChan.
 func MarshalChanWithoutHeaders(c <-chan interface{}, out CSVWriter) error {
 	return writeFromChan(out, c, true)
 }
@@ -265,6 +298,9 @@ func UnmarshalCSVToMap(in CSVReader, out interface{}) error {
 		} else if err != nil {
 			return err
 		}
+		if len(line) != 2 {
+			return fmt.Errorf("maps can only be created for csv of two columns")
+		}
 		if err := setField(key, line[0], false); err != nil {
 			return err
 		}
@@ -323,38 +359,90 @@ func UnmarshalBytesToChan(in []byte, c interface{}) error {
 	return UnmarshalToChan(bytes.NewReader(in), c)
 }
 
+// unmarshalResult is the result of a decode that runs in its own goroutine.
+type unmarshalResult struct {
+	err      error
+	panicked bool
+	value    interface{}
+}
+
+// forwardPanic sends a panic of the goroutine that decodes on res.
+// It must be deferred in that goroutine.
+func forwardPanic(res chan<- unmarshalResult) {
+	if r := recover(); r != nil {
+		res <- unmarshalResult{panicked: true, value: r}
+	}
+}
+
+// get returns the error of the decode. If the decode panicked, get panics with the
+// same value in the caller's goroutine, so the caller can recover it as with Unmarshal.
+func (r unmarshalResult) get() error {
+	if r.panicked {
+		panic(r.value)
+	}
+	return r.err
+}
+
 // UnmarshalToCallback parses the CSV from the reader and send each value to the given func f.
-// The func must look like func(Struct).
+// The func must look like func(Struct). If its last return value is an error,
+// the parser is drained without further callback calls before returning that error.
 func UnmarshalToCallback(in io.Reader, f interface{}) error {
+	return unmarshalToCallback(in, f, false)
+}
+
+// UnmarshalToCallbackWithoutHeaders decodes every record, including the first,
+// by struct field order. It accepts the same callbacks as UnmarshalToCallback.
+// An empty CSV returns ErrEmptyCSVFile without calling f.
+func UnmarshalToCallbackWithoutHeaders(in io.Reader, f interface{}) error {
+	return unmarshalToCallback(in, f, true)
+}
+
+func unmarshalToCallback(in io.Reader, f interface{}, withoutHeaders bool) error {
 	valueFunc := reflect.ValueOf(f)
-	t := reflect.TypeOf(f)
+	if valueFunc.Kind() != reflect.Func || valueFunc.IsNil() {
+		return fmt.Errorf("the given callback must be a non-nil function")
+	}
+	t := valueFunc.Type()
 	if t.NumIn() != 1 {
 		return fmt.Errorf("the given function must have exactly one parameter")
 	}
-	cerr := make(chan error)
+	readRows := UnmarshalToChan
+	if withoutHeaders {
+		readRows = UnmarshalToChanWithoutHeaders
+	}
+	cerr := make(chan unmarshalResult)
 	c := reflect.MakeChan(reflect.ChanOf(reflect.BothDir, t.In(0)), 0)
 	go func() {
-		cerr <- UnmarshalToChan(in, c.Interface())
+		defer forwardPanic(cerr)
+		cerr <- unmarshalResult{err: readRows(in, c.Interface())}
 	}()
+	var callbackErr error
+	seenRow := false
 	for {
-		select {
-		case err := <-cerr:
-			return err
-		default:
-		}
-		v, notClosed := c.Recv()
-		if !notClosed || v.Interface() == nil {
+		v, ok := c.Recv()
+		if !ok {
 			break
 		}
+		seenRow = true
+		if callbackErr != nil {
+			continue // Drain the producer without invoking the callback again.
+		}
 		callResults := valueFunc.Call([]reflect.Value{v})
-		// if last returned value from Call() is an error, return it
+		// Preserve a callback error while allowing the producer to finish.
 		if len(callResults) > 0 {
 			if err, ok := callResults[len(callResults)-1].Interface().(error); ok {
-				return err
+				callbackErr = err
 			}
 		}
 	}
-	return <-cerr
+	err := (<-cerr).get()
+	if callbackErr != nil {
+		return callbackErr
+	}
+	if err == nil && withoutHeaders && !seenRow {
+		return ErrEmptyCSVFile
+	}
+	return err
 }
 
 // UnmarshalDecoderToCallback parses the CSV from the decoder and send each value to the given func f.
@@ -365,15 +453,16 @@ func UnmarshalDecoderToCallback(in SimpleDecoder, f interface{}) error {
 	if t.NumIn() != 1 {
 		return fmt.Errorf("the given function must have exactly one parameter")
 	}
-	cerr := make(chan error)
+	cerr := make(chan unmarshalResult)
 	c := reflect.MakeChan(reflect.ChanOf(reflect.BothDir, t.In(0)), 0)
 	go func() {
-		cerr <- UnmarshalDecoderToChan(in, c.Interface())
+		defer forwardPanic(cerr)
+		cerr <- unmarshalResult{err: UnmarshalDecoderToChan(in, c.Interface())}
 	}()
 	for {
 		select {
-		case err := <-cerr:
-			return err
+		case res := <-cerr:
+			return res.get()
 		default:
 		}
 		v, notClosed := c.Recv()
@@ -382,7 +471,7 @@ func UnmarshalDecoderToCallback(in SimpleDecoder, f interface{}) error {
 		}
 		valueFunc.Call([]reflect.Value{v})
 	}
-	return <-cerr
+	return (<-cerr).get()
 }
 
 // UnmarshalBytesToCallback parses the CSV from the bytes and send each value to the given func f.
@@ -417,17 +506,18 @@ func UnmarshalToCallbackWithError(in io.Reader, f interface{}) error {
 		return fmt.Errorf("the given function must only return error")
 	}
 
-	cerr := make(chan error)
+	cerr := make(chan unmarshalResult)
 	c := reflect.MakeChan(reflect.ChanOf(reflect.BothDir, t.In(0)), 0)
 	go func() {
-		cerr <- UnmarshalToChan(in, c.Interface())
+		defer forwardPanic(cerr)
+		cerr <- unmarshalResult{err: UnmarshalToChan(in, c.Interface())}
 	}()
 
 	var fErr error
 	for {
 		select {
-		case err := <-cerr:
-			if err != nil {
+		case res := <-cerr:
+			if err := res.get(); err != nil {
 				return err
 			}
 			return fErr
@@ -435,7 +525,7 @@ func UnmarshalToCallbackWithError(in io.Reader, f interface{}) error {
 		}
 		v, notClosed := c.Recv()
 		if !notClosed || v.Interface() == nil {
-			if err := <-cerr; err != nil {
+			if err := (<-cerr).get(); err != nil {
 				fErr = err
 			}
 			break
@@ -496,6 +586,9 @@ func CSVToMap(in io.Reader) (map[string]string, error) {
 			break
 		} else if err != nil {
 			return nil, err
+		}
+		if len(line) != 2 {
+			return nil, fmt.Errorf("maps can only be created for csv of two columns")
 		}
 		m[line[0]] = line[1]
 	}

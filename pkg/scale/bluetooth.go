@@ -184,10 +184,13 @@ func (m *Monitor) handleConnection(ctx context.Context, cln ble.Client) error {
 // watchBluetoothHang calls onHang when the connection attempt takes too long.
 func (m *Monitor) watchBluetoothHang(connected <-chan struct{}, timeout time.Duration, onHang func()) {
 	// Add a few extra seconds head start to prevent race conditions.
+	timer := time.NewTimer(10*time.Second + timeout)
+	defer timer.Stop()
+
 	select {
 	case <-connected:
 		m.log.Debug("scan finished in time")
-	case <-time.After(10*time.Second + timeout):
+	case <-timer.C:
 		m.log.Error("scan did not finish in time - hardware hang?")
 		onHang()
 	}

@@ -2,7 +2,6 @@ package mail
 
 import (
 	"bytes"
-	"context"
 	"testing"
 	"time"
 
@@ -54,7 +53,7 @@ func TestDeltaStyle(t *testing.T) {
 func TestDefault(t *testing.T) {
 	var buf bytes.Buffer
 
-	require.NoError(t, Default(testData()).Render(context.Background(), &buf))
+	require.NoError(t, Default(testData()).Render(t.Context(), &buf))
 
 	html := buf.String()
 
@@ -70,7 +69,7 @@ func TestDefaultNoMetrics(t *testing.T) {
 
 	data := Data{PersonName: "Jo", PersonID: 2}
 
-	require.NoError(t, Default(data).Render(context.Background(), &buf))
+	require.NoError(t, Default(data).Render(t.Context(), &buf))
 
 	assert.Contains(t, buf.String(), "0 metingen")
 	assert.NotContains(t, buf.String(), "<td")

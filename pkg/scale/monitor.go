@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"math"
 	"sync"
 
 	"github.com/jovandeginste/medisana-bs/pkg/config"
@@ -114,7 +113,7 @@ func (m *Monitor) updatePerson(update model.Person) {
 		return
 	}
 
-	m.log.Info("Received person metrics", "person", fmt.Sprintf("%+v", update))
+	m.log.Info("Received person metrics", "person", update)
 
 	person := m.getPersonMetrics(update.Person)
 	if person == nil {
@@ -146,7 +145,7 @@ func (m *Monitor) updateBody(update model.Body) {
 		return
 	}
 
-	m.log.Info("Received body metrics", "body", fmt.Sprintf("%+v", update))
+	m.log.Info("Received body metrics", "body", update)
 
 	person := m.getPersonMetrics(update.Person)
 	if person == nil {
@@ -179,7 +178,7 @@ func (m *Monitor) updateWeight(update model.Weight) {
 		return
 	}
 
-	m.log.Info("Received weight metrics", "weight", fmt.Sprintf("%+v", update))
+	m.log.Info("Received weight metrics", "weight", update)
 
 	person := m.getPersonMetrics(update.Person)
 	if person == nil {
@@ -208,7 +207,9 @@ func (m *Monitor) updateWeight(update model.Weight) {
 }
 
 func bmi(weight float32, size int) float32 {
-	return weight / float32(math.Pow(float64(size)/100, 2))
+	height := float64(size) / 100
+
+	return weight / float32(height*height)
 }
 
 // debounce sends all updated people to the plugins.

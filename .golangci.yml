@@ -15,6 +15,8 @@ output:
   show-stats: false
 linters:
   default: all
+  enable:
+    - gomodguard_v2
   disable:
     - asasalint
     - canonicalheader
@@ -34,6 +36,7 @@ linters:
     - godot
     - godox
     - goheader
+    - gomodguard
     - gomoddirectives
     - gosmopolitan
     - grouper

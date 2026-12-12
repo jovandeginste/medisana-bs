@@ -1,7 +1,6 @@
 package scale
 
 import (
-	"bufio"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -19,20 +18,17 @@ const fakeDataFile = "testdata"
 func (m *Monitor) fakeBluetooth(ctx context.Context) error {
 	m.log.Info("Sending fake data from 'testdata' to the indicator parser... (waiting 5 seconds)", "file", fakeDataFile)
 
-	f, err := os.Open(fakeDataFile)
+	data, err := os.ReadFile(fakeDataFile)
 	if err != nil {
-		return fmt.Errorf("open fake data: %w", err)
+		return fmt.Errorf("read fake data: %w", err)
 	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
 
 	if !sleep(ctx, 5*time.Second) {
 		return nil
 	}
 
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
@@ -49,10 +45,6 @@ func (m *Monitor) fakeBluetooth(ctx context.Context) error {
 		if !sleep(ctx, 100*time.Millisecond) {
 			return nil
 		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read fake data: %w", err)
 	}
 
 	if !sleep(ctx, time.Second) {

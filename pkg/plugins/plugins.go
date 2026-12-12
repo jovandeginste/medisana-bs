@@ -4,7 +4,8 @@ package plugins
 import (
 	"fmt"
 	"log/slog"
-	"sort"
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/jovandeginste/medisana-bs/pkg/config"
@@ -57,16 +58,9 @@ func NewManager(cfg config.Config, log *slog.Logger) *Manager {
 	registryMu.Lock()
 	defer registryMu.Unlock()
 
-	names := make([]string, 0, len(cfg.Plugins))
-	for name := range cfg.Plugins {
-		names = append(names, name)
-	}
-
-	sort.Strings(names)
-
 	m := &Manager{log: log.With("component", "plugins")}
 
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(cfg.Plugins)) {
 		factory, known := registry[name]
 		if !known {
 			m.log.Warn("Unknown plugin", "name", name)
@@ -101,11 +95,7 @@ func (m *Manager) forEach(action string, fn func(Plugin) error) {
 	var wg sync.WaitGroup
 
 	for _, entry := range m.plugins {
-		wg.Add(1)
-
-		go func(entry namedPlugin) {
-			defer wg.Done()
-
+		wg.Go(func() {
 			if err := fn(entry.plugin); err != nil {
 				m.log.Error("Plugin failed", "plugin", entry.name, "action", action, "err", err)
 
@@ -113,7 +103,7 @@ func (m *Manager) forEach(action string, fn func(Plugin) error) {
 			}
 
 			m.log.Debug("Plugin succeeded", "plugin", entry.name, "action", action)
-		}(entry)
+		})
 	}
 
 	wg.Wait()

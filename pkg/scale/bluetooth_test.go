@@ -179,7 +179,7 @@ func TestExploreErrors(t *testing.T) {
 func TestHandleConnection(t *testing.T) {
 	client := newFakeClient()
 
-	require.NoError(t, newBluetoothMonitor().handleConnection(context.Background(), client))
+	require.NoError(t, newBluetoothMonitor().handleConnection(t.Context(), client))
 
 	assert.Len(t, client.subscribed, 3)
 	assert.Len(t, client.written, 1)
@@ -189,7 +189,7 @@ func TestHandleConnectionDiscoverError(t *testing.T) {
 	client := newFakeClient()
 	client.discoverErr = errors.New("discover failed")
 
-	require.Error(t, newBluetoothMonitor().handleConnection(context.Background(), client))
+	require.Error(t, newBluetoothMonitor().handleConnection(t.Context(), client))
 }
 
 func TestDisconnect(t *testing.T) {
@@ -221,14 +221,14 @@ func TestWatchBluetoothHang(t *testing.T) {
 func TestConnectWithoutDevice(t *testing.T) {
 	ble.SetDefaultDevice(nil)
 
-	_, err := newBluetoothMonitor().connect(context.Background(), func(ble.Advertisement) bool {
+	_, err := newBluetoothMonitor().connect(t.Context(), func(ble.Advertisement) bool {
 		return true
 	})
 	require.Error(t, err)
 }
 
 func TestBluetoothDeviceError(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 
 	monitor := newBluetoothMonitor()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -34,17 +35,21 @@ func TestFakeBluetooth(t *testing.T) {
 
 	plugins.Register("fake-recording", func(config.Config) plugins.Plugin { return plugin })
 
-	monitor := New(cfg, plugins.NewManager(cfg, testLogger()), testLogger())
+	synctest.Test(t, func(t *testing.T) {
+		// The monitor's channels must be created inside the bubble for synctest
+		// to recognize the goroutines as durably blocked.
+		monitor := New(cfg, plugins.NewManager(cfg, testLogger()), testLogger())
 
-	ctx, cancel := context.WithTimeout(context.Background(), 6500*time.Millisecond)
-	defer cancel()
+		ctx, cancel := context.WithTimeout(t.Context(), 6500*time.Millisecond)
+		defer cancel()
 
-	require.NoError(t, monitor.Run(ctx))
+		require.NoError(t, monitor.Run(ctx))
 
-	people := plugin.received()
-	require.NotEmpty(t, people)
-	assert.Equal(t, 2, people[0].Person)
-	assert.NotEmpty(t, people[0].BodyMetrics)
+		people := plugin.received()
+		require.NotEmpty(t, people)
+		assert.Equal(t, 2, people[0].Person)
+		assert.NotEmpty(t, people[0].BodyMetrics)
+	})
 }
 
 func TestFakeBluetoothWithoutData(t *testing.T) {
@@ -54,5 +59,5 @@ func TestFakeBluetoothWithoutData(t *testing.T) {
 
 	monitor := New(cfg, plugins.NewManager(cfg, testLogger()), testLogger())
 
-	require.Error(t, monitor.Run(context.Background()))
+	require.Error(t, monitor.Run(t.Context()))
 }

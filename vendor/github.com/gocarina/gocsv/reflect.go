@@ -13,6 +13,7 @@ import (
 
 type structInfo struct {
 	Fields []fieldInfo
+	Err    error
 }
 
 // fieldInfo is a struct field that should be mapped to a CSV column, or vice-versa
@@ -57,24 +58,30 @@ func removeZeroWidthChars(s string) string {
 	}, s)
 }
 
-var structInfoCache sync.Map
 var structMap = make(map[reflect.Type]*structInfo)
 var structMapMutex sync.RWMutex
 
 func getStructInfo(rType reflect.Type) *structInfo {
-	stInfo, ok := structInfoCache.Load(rType)
+	structInfos := &loadHeaderNormalization().structInfos
+	stInfo, ok := structInfos.Load(rType)
 	if ok {
 		return stInfo.(*structInfo)
 	}
 
-	fieldsList := getFieldInfos(rType, []int{}, []string{})
-	stInfo = &structInfo{fieldsList}
-	structInfoCache.Store(rType, stInfo)
+	fieldsList, err := getFieldInfos(rType, []int{}, []string{}, make(map[reflect.Type]bool))
+	stInfo = &structInfo{Fields: fieldsList, Err: err}
+	structInfos.Store(rType, stInfo)
 
 	return stInfo.(*structInfo)
 }
 
-func getFieldInfos(rType reflect.Type, parentIndexChain []int, parentKeys []string) []fieldInfo {
+func getFieldInfos(rType reflect.Type, parentIndexChain []int, parentKeys []string, ancestors map[reflect.Type]bool) ([]fieldInfo, error) {
+	if ancestors[rType] {
+		return nil, fmt.Errorf("cyclic struct type %s: exclude the recursive field with csv:\"-\"", rType)
+	}
+	ancestors[rType] = true
+	defer delete(ancestors, rType)
+
 	fieldsCount := rType.NumField()
 	fieldsList := make([]fieldInfo, 0, fieldsCount)
 	for i := 0; i < fieldsCount; i++ {
@@ -122,8 +129,8 @@ func getFieldInfos(rType reflect.Type, parentIndexChain []int, parentKeys []stri
 					for _, ckey := range currFieldInfo.keys {
 						keys = append(keys, normalizeName(fmt.Sprintf("%s%s%s", pkey, FieldsCombiner, ckey)))
 					}
-					currFieldInfo.keys = keys
 				}
+				currFieldInfo.keys = keys
 			}
 		}
 
@@ -134,7 +141,11 @@ func getFieldInfos(rType reflect.Type, parentIndexChain []int, parentKeys []stri
 			if currFieldInfo != nil {
 				keys = currFieldInfo.keys
 			}
-			fieldsList = append(fieldsList, getFieldInfos(fieldType, indexChain, keys)...)
+			childFields, err := getFieldInfos(fieldType, indexChain, keys, ancestors)
+			if err != nil {
+				return nil, err
+			}
+			fieldsList = append(fieldsList, childFields...)
 			continue
 		}
 
@@ -152,12 +163,14 @@ func getFieldInfos(rType reflect.Type, parentIndexChain []int, parentKeys []stri
 
 			// slices or arrays of Struct get special handling
 			if field.Type.Elem().Kind() == reflect.Struct {
-				fieldInfos := getFieldInfos(field.Type.Elem(), []int{}, []string{})
-
 				// if no special csv[] tag was supplied, just include the field directly
 				if arrayLength == -1 {
 					fieldsList = append(fieldsList, *currFieldInfo)
 				} else {
+					fieldInfos, err := getFieldInfos(field.Type.Elem(), []int{}, []string{}, ancestors)
+					if err != nil {
+						return nil, err
+					}
 					// When the field is a slice/array of structs, create a fieldInfo for each index and each field
 					for idx := 0; idx < arrayLength; idx++ {
 						// copy index chain and append array index
@@ -215,7 +228,7 @@ func getFieldInfos(rType reflect.Type, parentIndexChain []int, parentKeys []stri
 			fieldsList = append(fieldsList, *currFieldInfo)
 		}
 	}
-	return fieldsList
+	return fieldsList, nil
 }
 
 func filterTags(tagName string, indexChain []int, field reflect.StructField) (*fieldInfo, []string) {
