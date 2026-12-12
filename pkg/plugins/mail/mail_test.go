@@ -1,6 +1,10 @@
 package mail
 
 import (
+	"bufio"
+	"fmt"
+	"net"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -54,6 +58,90 @@ func TestLatestMetricsEmpty(t *testing.T) {
 	plugin := &Mail{metrics: 5}
 
 	assert.Empty(t, plugin.latestMetrics(&model.PersonMetrics{BodyMetrics: map[int]model.BodyMetric{}}))
+}
+
+func TestSend(t *testing.T) {
+	plugin := &Mail{
+		server:        startFakeSMTP(t),
+		senderAddress: "scale@example.com",
+	}
+
+	require.NoError(t, plugin.send([]string{"a@example.com", "b@example.com"}, "Subject: test\r\n\r\nbody"))
+}
+
+func startFakeSMTP(t *testing.T) string {
+	t.Helper()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		if err := listener.Close(); err != nil {
+			t.Logf("close listener: %v", err)
+		}
+	})
+
+	go serveSMTP(listener)
+
+	return listener.Addr().String()
+}
+
+func serveSMTP(listener net.Listener) {
+	conn, err := listener.Accept()
+	if err != nil {
+		return
+	}
+
+	defer conn.Close()
+
+	reader := bufio.NewReader(conn)
+
+	fmt.Fprint(conn, "220 localhost ESMTP\r\n")
+
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return
+		}
+
+		switch {
+		case strings.HasPrefix(line, "EHLO"):
+			fmt.Fprint(conn, "250-localhost\r\n250 OK\r\n")
+		case strings.HasPrefix(line, "MAIL"), strings.HasPrefix(line, "RCPT"):
+			fmt.Fprint(conn, "250 OK\r\n")
+		case strings.HasPrefix(line, "DATA"):
+			fmt.Fprint(conn, "354 Go ahead\r\n")
+
+			if !readSMTPBody(reader) {
+				return
+			}
+
+			fmt.Fprint(conn, "250 OK\r\n")
+		case strings.HasPrefix(line, "QUIT"):
+			fmt.Fprint(conn, "221 Bye\r\n")
+
+			return
+		}
+	}
+}
+
+func readSMTPBody(reader *bufio.Reader) bool {
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return false
+		}
+
+		if line == ".\r\n" {
+			return true
+		}
+	}
+}
+
+func TestSendInvalidServer(t *testing.T) {
+	plugin := &Mail{server: "localhost", senderAddress: "scale@example.com"}
+
+	require.Error(t, plugin.send([]string{"a@example.com"}, "body"))
 }
 
 func TestRenderDefault(t *testing.T) {

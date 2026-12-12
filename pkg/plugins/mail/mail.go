@@ -4,18 +4,24 @@ package mail
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"html/template"
 	"log/slog"
+	"net"
 	"net/smtp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jovandeginste/medisana-bs/pkg/config"
 	"github.com/jovandeginste/medisana-bs/pkg/model"
 	"github.com/jovandeginste/medisana-bs/pkg/plugins"
 	mailview "github.com/jovandeginste/medisana-bs/views/mail"
 )
+
+// mailTimeout bounds the whole SMTP conversation.
+const mailTimeout = 30 * time.Second
 
 //nolint:gochecknoinits // plugins register themselves with the registry.
 func init() {
@@ -93,7 +99,7 @@ func (p *Mail) sendMail(person *model.PersonMetrics) error {
 
 	p.log.Info("Sending mail", "from", from, "to", recipient.Address)
 
-	if err := smtp.SendMail(p.server, nil, p.senderAddress, recipient.Address, []byte(msg.String())); err != nil {
+	if err := p.send(recipient.Address, msg.String()); err != nil {
 		return fmt.Errorf("send mail: %w", err)
 	}
 
@@ -154,6 +160,65 @@ func (p *Mail) render(person *model.PersonMetrics) (string, error) {
 	}
 
 	return renderDefault(person, metrics)
+}
+
+// send delivers the message over SMTP, with a timeout so a stuck server cannot block the monitor.
+func (p *Mail) send(recipients []string, message string) error {
+	host, _, err := net.SplitHostPort(p.server)
+	if err != nil {
+		return fmt.Errorf("invalid server %q: %w", p.server, err)
+	}
+
+	conn, err := net.DialTimeout("tcp", p.server, mailTimeout)
+	if err != nil {
+		return fmt.Errorf("connect to %s: %w", p.server, err)
+	}
+	defer conn.Close()
+
+	if err := conn.SetDeadline(time.Now().Add(mailTimeout)); err != nil {
+		return fmt.Errorf("set deadline: %w", err)
+	}
+
+	client, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return fmt.Errorf("create SMTP client: %w", err)
+	}
+	defer client.Close()
+
+	if ok, _ := client.Extension("STARTTLS"); ok {
+		if err := client.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
+			return fmt.Errorf("start TLS: %w", err)
+		}
+	}
+
+	if err := client.Mail(p.senderAddress); err != nil {
+		return fmt.Errorf("set sender: %w", err)
+	}
+
+	for _, recipient := range recipients {
+		if err := client.Rcpt(recipient); err != nil {
+			return fmt.Errorf("add recipient %s: %w", recipient, err)
+		}
+	}
+
+	writer, err := client.Data()
+	if err != nil {
+		return fmt.Errorf("start mail body: %w", err)
+	}
+
+	if _, err := writer.Write([]byte(message)); err != nil {
+		return fmt.Errorf("write mail body: %w", err)
+	}
+
+	if err := writer.Close(); err != nil {
+		return fmt.Errorf("close mail body: %w", err)
+	}
+
+	if err := client.Quit(); err != nil {
+		return fmt.Errorf("quit SMTP session: %w", err)
+	}
+
+	return nil
 }
 
 func toMap(metrics []mailview.Metric) map[int]model.AnnotatedBodyMetric {

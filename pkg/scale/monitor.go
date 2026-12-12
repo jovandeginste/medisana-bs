@@ -24,6 +24,8 @@ type Monitor struct {
 	persons map[int]*model.PersonMetrics
 	mu      sync.Mutex
 
+	debounceMu sync.Mutex
+
 	done <-chan struct{}
 }
 
@@ -194,7 +196,11 @@ func (m *Monitor) updateWeight(update model.Weight) {
 }
 
 // debounce sends all updated people to the plugins.
+// Runs are serialized so a slow plugin cannot make two runs write the same files at once.
 func (m *Monitor) debounce() {
+	m.debounceMu.Lock()
+	defer m.debounceMu.Unlock()
+
 	m.mu.Lock()
 
 	updated := make([]*model.PersonMetrics, 0, len(m.persons))
