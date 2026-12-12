@@ -1,5 +1,5 @@
 bin/
-medisana-bs
+/medisana-bs
 build/*
 csv/*
 testdata
