@@ -189,3 +189,33 @@ func TestValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestEnvironmentInvalidScanDuration(t *testing.T) {
+	t.Setenv("MEDISANA_BS_SCANDURATION", "soon")
+
+	_, err := config.Load(writeConfig(t, testConfig), config.New())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "scanDuration")
+}
+
+func TestEnvironmentOverridesMore(t *testing.T) {
+	t.Setenv("MEDISANA_BS_DEVICE", "other-device")
+	t.Setenv("MEDISANA_BS_CSVDIR", "/tmp/env-csv")
+	t.Setenv("MEDISANA_BS_TIMEOFFSET", "7")
+	t.Setenv("MEDISANA_BS_SUB", "3s")
+
+	cfg, err := config.Load(writeConfig(t, testConfig), config.New())
+	require.NoError(t, err)
+
+	assert.Equal(t, "other-device", cfg.Device)
+	assert.Equal(t, "/tmp/env-csv", cfg.CSVDir)
+	assert.Equal(t, 7, cfg.TimeOffset)
+	assert.Equal(t, 3*time.Second, cfg.Sub.AsTimeDuration())
+}
+
+func TestEnvironmentInvalidDuration(t *testing.T) {
+	t.Setenv("MEDISANA_BS_SUB", "later")
+
+	_, err := config.Load(writeConfig(t, testConfig), config.New())
+	require.Error(t, err)
+}

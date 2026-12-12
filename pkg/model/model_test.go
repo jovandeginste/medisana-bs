@@ -102,3 +102,39 @@ func TestImportCSVMissingFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, metrics)
 }
+
+func TestWeightTimes(t *testing.T) {
+	weight := model.Weight{Timestamp: 100}
+
+	assert.Equal(t, time.Unix(100, 0), weight.ToTime())
+	assert.Equal(t, time.Unix(100, 0).Format(time.RFC3339), weight.ToRFC3339())
+}
+
+func TestBodyTimes(t *testing.T) {
+	body := model.Body{Timestamp: 100}
+
+	assert.Equal(t, time.Unix(100, 0), body.ToTime())
+	assert.Equal(t, time.Unix(100, 0).Format(time.RFC3339), body.ToRFC3339())
+}
+
+func TestImportCSVUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "2.csv")
+	require.NoError(t, os.WriteFile(path, []byte("1,2,3,4,5,6,7,8,9,10\n"), 0o600))
+	require.NoError(t, os.Chmod(path, 0o000))
+
+	_, err := model.ImportCSV(dir, 2)
+	require.Error(t, err)
+}
+
+func TestImportCSVMalformed(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "2.csv"), []byte("not-a-timestamp,Jo,2017-07-09T00:38:56+02:00,81.5,19.8,44.7,4.9,59.3,1817,0\n"), 0o600))
+
+	_, err := model.ImportCSV(dir, 2)
+	require.Error(t, err)
+}

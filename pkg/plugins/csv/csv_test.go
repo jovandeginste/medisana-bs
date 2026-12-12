@@ -13,11 +13,13 @@ import (
 	"github.com/jovandeginste/medisana-bs/pkg/model"
 )
 
+const pluginName = "csv"
+
 func TestParseData(t *testing.T) {
 	outDir := filepath.Join(t.TempDir(), "nested", "csv")
 
 	plugin := New(config.Config{
-		Plugins: map[string]config.PluginConfig{"csv": {Dir: outDir}},
+		Plugins: map[string]config.PluginConfig{pluginName: {Dir: outDir}},
 	})
 
 	person := &model.PersonMetrics{
@@ -54,4 +56,59 @@ func TestInitializeData(t *testing.T) {
 
 	require.NoError(t, plugin.InitializeData(&model.PersonMetrics{}))
 	assert.Equal(t, "CSV", plugin.Name())
+}
+
+func TestParseDataMkdirError(t *testing.T) {
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "blocker")
+	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+
+	plugin := New(config.Config{
+		Plugins: map[string]config.PluginConfig{pluginName: {Dir: filepath.Join(blocker, "sub")}},
+	})
+
+	require.Error(t, plugin.ParseData(personForCSV()))
+}
+
+func TestParseDataCreateTempError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o500))
+
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Logf("restore permissions: %v", err)
+		}
+	})
+
+	plugin := New(config.Config{
+		Plugins: map[string]config.PluginConfig{pluginName: {Dir: dir}},
+	})
+
+	require.Error(t, plugin.ParseData(personForCSV()))
+}
+
+func TestParseDataRenameError(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "2.csv"), 0o700))
+
+	plugin := New(config.Config{
+		Plugins: map[string]config.PluginConfig{pluginName: {Dir: dir}},
+	})
+
+	require.Error(t, plugin.ParseData(personForCSV()))
+}
+
+func personForCSV() *model.PersonMetrics {
+	person := &model.PersonMetrics{
+		Person:      2,
+		Name:        "Jo",
+		BodyMetrics: map[int]model.BodyMetric{},
+	}
+	person.ImportBodyMetrics(model.BodyMetrics{{Timestamp: 100, Weight: 81}})
+
+	return person
 }

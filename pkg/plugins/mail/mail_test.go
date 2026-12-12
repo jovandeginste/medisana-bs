@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +15,8 @@ import (
 	"github.com/jovandeginste/medisana-bs/pkg/config"
 	"github.com/jovandeginste/medisana-bs/pkg/model"
 )
+
+const testSender = "scale@example.com"
 
 func testPerson() *model.PersonMetrics {
 	person := &model.PersonMetrics{
@@ -63,7 +67,7 @@ func TestLatestMetricsEmpty(t *testing.T) {
 func TestSend(t *testing.T) {
 	plugin := &Mail{
 		server:        startFakeSMTP(t),
-		senderAddress: "scale@example.com",
+		senderAddress: testSender,
 	}
 
 	require.NoError(t, plugin.send([]string{"a@example.com", "b@example.com"}, "Subject: test\r\n\r\nbody"))
@@ -81,17 +85,21 @@ func startFakeSMTP(t *testing.T) string {
 		}
 	})
 
-	go serveSMTP(listener)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+
+			go serveSMTP(conn)
+		}
+	}()
 
 	return listener.Addr().String()
 }
 
-func serveSMTP(listener net.Listener) {
-	conn, err := listener.Accept()
-	if err != nil {
-		return
-	}
-
+func serveSMTP(conn net.Conn) {
 	defer conn.Close()
 
 	reader := bufio.NewReader(conn)
@@ -139,7 +147,7 @@ func readSMTPBody(reader *bufio.Reader) bool {
 }
 
 func TestSendInvalidServer(t *testing.T) {
-	plugin := &Mail{server: "localhost", senderAddress: "scale@example.com"}
+	plugin := &Mail{server: "localhost", senderAddress: testSender}
 
 	require.Error(t, plugin.send([]string{"a@example.com"}, "body"))
 }
@@ -162,4 +170,80 @@ func TestSendMailWithoutRecipients(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no recipients configured")
+}
+
+func testMailConfig(server string) config.Config {
+	return config.Config{
+		Plugins: map[string]config.PluginConfig{
+			"mail": {
+				Server:        server,
+				SenderName:    "Scale",
+				SenderAddress: testSender,
+				Subject:       "Test",
+				Metrics:       2,
+				Recipients: map[string]config.MailRecipient{
+					"2": {Address: []string{"jo@example.com"}},
+				},
+			},
+		},
+	}
+}
+
+func TestParseDataSendsMail(t *testing.T) {
+	plugin := New(testMailConfig(startFakeSMTP(t)))
+
+	require.NoError(t, plugin.ParseData(testPerson()))
+	assert.Equal(t, "MAIL", plugin.Name())
+}
+
+func TestParseDataCustomTemplate(t *testing.T) {
+	templateFile := filepath.Join(t.TempDir(), "mail.html")
+	require.NoError(t, os.WriteFile(templateFile,
+		[]byte("{{ .PersonName }} has {{ len .Metrics }} metrics for {{ .PersonID }}"), 0o600))
+
+	cfg := testMailConfig(startFakeSMTP(t))
+	mailConfig := cfg.Plugins["mail"]
+	mailConfig.TemplateFile = templateFile
+	cfg.Plugins["mail"] = mailConfig
+
+	plugin := New(cfg)
+
+	require.NoError(t, plugin.ParseData(testPerson()))
+}
+
+func TestParseDataTemplateError(t *testing.T) {
+	cfg := testMailConfig(startFakeSMTP(t))
+	mailConfig := cfg.Plugins["mail"]
+	mailConfig.TemplateFile = filepath.Join(t.TempDir(), "missing.html")
+	cfg.Plugins["mail"] = mailConfig
+
+	plugin := New(cfg)
+
+	require.Error(t, plugin.ParseData(testPerson()))
+}
+
+func TestParseDataNoMetrics(t *testing.T) {
+	plugin := New(testMailConfig(startFakeSMTP(t)))
+
+	person := &model.PersonMetrics{Person: 2, Name: "Jo", BodyMetrics: map[int]model.BodyMetric{}}
+
+	require.NoError(t, plugin.ParseData(person))
+}
+
+func TestParseDataSendError(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	addr := listener.Addr().String()
+	require.NoError(t, listener.Close())
+
+	plugin := New(testMailConfig(addr))
+
+	require.Error(t, plugin.ParseData(testPerson()))
+}
+
+func TestInitializeData(t *testing.T) {
+	plugin := New(testMailConfig("127.0.0.1:25"))
+
+	require.NoError(t, plugin.InitializeData(testPerson()))
 }
