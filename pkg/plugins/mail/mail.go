@@ -109,7 +109,7 @@ func (p *Mail) latestMetrics(person *model.PersonMetrics) []mailview.Metric {
 		return nil
 	}
 
-	first := max(len(metrics)-p.metrics-1, 0)
+	first := max(len(metrics)-max(p.metrics, 0)-1, 0)
 	previous := metrics[first]
 
 	result := make([]mailview.Metric, 0, len(metrics)-first-1)

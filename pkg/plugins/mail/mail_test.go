@@ -43,6 +43,13 @@ func TestLatestMetrics(t *testing.T) {
 	assert.InDelta(t, 1, metrics[0].Annotations.DeltaFat, 0.001)
 }
 
+func TestLatestMetricsNegativeWindow(t *testing.T) {
+	plugin := &Mail{metrics: -1}
+
+	// A negative window must not panic; it simply shows nothing.
+	assert.Empty(t, plugin.latestMetrics(testPerson()))
+}
+
 func TestLatestMetricsEmpty(t *testing.T) {
 	plugin := &Mail{metrics: 5}
 
