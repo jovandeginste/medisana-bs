@@ -35,7 +35,7 @@ Raspberry Pi: `make arm6`, `make arm7`, `make linux32`, `make linux64` or `make 
 Other useful targets:
 
 ```sh
-make test     # run the tests
+make test     # run the tests with the race detector
 make lint     # run golangci-lint
 make generate # regenerate the templ views
 make deps     # tidy and vendor the dependencies

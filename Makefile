@@ -18,7 +18,7 @@ generate:
 	./bin/templ generate
 
 test:
-	go test -mod vendor ./...
+	CGO_ENABLED=1 go test -race -mod vendor ./...
 
 lint:
 	mkdir -p bin
