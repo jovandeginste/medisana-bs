@@ -1,5 +1,7 @@
+bin/
 medisana-bs
 build/*
 csv/*
 testdata
 config.toml
+templates/custom/

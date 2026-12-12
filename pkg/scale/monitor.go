@@ -1,0 +1,216 @@
+// Package scale monitors a Medisana Bluetooth scale and turns its payloads into measurements.
+package scale
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"maps"
+	"math"
+	"sync"
+
+	"github.com/jovandeginste/medisana-bs/pkg/config"
+	"github.com/jovandeginste/medisana-bs/pkg/model"
+	"github.com/jovandeginste/medisana-bs/pkg/plugins"
+)
+
+// Monitor owns the people, their measurements and the plugin manager.
+type Monitor struct {
+	cfg     config.Config
+	log     *slog.Logger
+	plugins *plugins.Manager
+
+	metrics chan *model.PartialMetric
+	persons map[int]*model.PersonMetrics
+	mu      sync.Mutex
+
+	done <-chan struct{}
+}
+
+// New creates a Monitor, but does not start it yet.
+func New(cfg config.Config, manager *plugins.Manager, log *slog.Logger) *Monitor {
+	return &Monitor{
+		cfg:     cfg,
+		log:     log.With("component", "scale"),
+		plugins: manager,
+		metrics: make(chan *model.PartialMetric, 2),
+		persons: map[int]*model.PersonMetrics{},
+	}
+}
+
+// Run initializes the people, starts parsing metrics and monitors the scale until the context is cancelled.
+func (m *Monitor) Run(ctx context.Context) error {
+	m.done = ctx.Done()
+
+	m.initPersons()
+
+	go m.parseMetrics(ctx)
+
+	m.log.Info("Starting Bluetooth Scale monitor")
+
+	if m.cfg.FakeIt {
+		return m.fakeBluetooth(ctx)
+	}
+
+	return m.bluetooth(ctx)
+}
+
+// initPersons loads the history of every configured person and notifies the plugins.
+func (m *Monitor) initPersons() {
+	for name, c := range m.cfg.People {
+		person := &model.PersonMetrics{
+			Person:      c.ID,
+			Name:        name,
+			BodyMetrics: map[int]model.BodyMetric{},
+		}
+
+		metrics, err := model.ImportCSV(m.cfg.CSVDir, c.ID)
+		if err != nil {
+			m.log.Warn("Could not import CSV history", "person_id", c.ID, "name", name, "err", err)
+		}
+
+		person.ImportBodyMetrics(metrics)
+
+		m.log.Debug("Imported person", "person_id", c.ID, "name", name, "metrics", len(person.BodyMetrics))
+
+		m.persons[c.ID] = person
+
+		m.plugins.InitializeData(person)
+	}
+}
+
+func (m *Monitor) parseMetrics(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case partialMetric := <-m.metrics:
+			m.apply(partialMetric)
+		}
+	}
+}
+
+func (m *Monitor) apply(partialMetric *model.PartialMetric) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.updatePerson(partialMetric.Person)
+	m.updateBody(partialMetric.Body)
+	m.updateWeight(partialMetric.Weight)
+}
+
+func (m *Monitor) getPersonMetrics(personID int) *model.PersonMetrics {
+	return m.persons[personID]
+}
+
+func (m *Monitor) updatePerson(update model.Person) {
+	if !update.Valid {
+		return
+	}
+
+	m.log.Info("Received person metrics", "person", fmt.Sprintf("%+v", update))
+
+	person := m.getPersonMetrics(update.Person)
+	if person == nil {
+		m.log.Warn("Received metrics for an unknown person", "person_id", update.Person)
+
+		return
+	}
+
+	person.Gender = update.Gender
+	person.Age = update.Age
+	person.Size = update.Size
+	person.Activity = update.Activity
+}
+
+func (m *Monitor) updateBody(update model.Body) {
+	if !update.Valid {
+		return
+	}
+
+	m.log.Info("Received body metrics", "body", fmt.Sprintf("%+v", update))
+
+	person := m.getPersonMetrics(update.Person)
+	if person == nil {
+		m.log.Warn("Received metrics for an unknown person", "person_id", update.Person)
+
+		return
+	}
+
+	person.Updated = true
+
+	bodyMetric, ok := person.BodyMetrics[update.Timestamp]
+	if !ok {
+		m.log.Info("No body metric - creating")
+	}
+
+	bodyMetric.Timestamp = update.Timestamp
+	bodyMetric.Kcal = update.Kcal
+	bodyMetric.Fat = update.Fat
+	bodyMetric.Tbw = update.Tbw
+	bodyMetric.Muscle = update.Muscle
+	bodyMetric.Bone = update.Bone
+	bodyMetric.TimestampString = update.ToRFC3339()
+	bodyMetric.Name = person.Name
+
+	person.BodyMetrics[update.Timestamp] = bodyMetric
+}
+
+func (m *Monitor) updateWeight(update model.Weight) {
+	if !update.Valid {
+		return
+	}
+
+	m.log.Info("Received weight metrics", "weight", fmt.Sprintf("%+v", update))
+
+	person := m.getPersonMetrics(update.Person)
+	if person == nil {
+		m.log.Warn("Received metrics for an unknown person", "person_id", update.Person)
+
+		return
+	}
+
+	person.Updated = true
+
+	bodyMetric, ok := person.BodyMetrics[update.Timestamp]
+	if !ok {
+		m.log.Info("No body metric - creating")
+	}
+
+	bodyMetric.Weight = update.Weight
+	bodyMetric.Timestamp = update.Timestamp
+	bodyMetric.TimestampString = update.ToRFC3339()
+	bodyMetric.Name = person.Name
+
+	if bodyMetric.Weight > 0 && person.Size > 0 {
+		bodyMetric.Bmi = bodyMetric.Weight / float32(math.Pow(float64(person.Size)/100, 2))
+	}
+
+	person.BodyMetrics[update.Timestamp] = bodyMetric
+}
+
+// debounce sends all updated people to the plugins.
+func (m *Monitor) debounce() {
+	m.mu.Lock()
+
+	updated := make([]*model.PersonMetrics, 0, len(m.persons))
+
+	for _, person := range m.persons {
+		if !person.Updated {
+			continue
+		}
+
+		person.Updated = false
+
+		snapshot := *person
+		snapshot.BodyMetrics = maps.Clone(person.BodyMetrics)
+		updated = append(updated, &snapshot)
+	}
+
+	m.mu.Unlock()
+
+	for _, person := range updated {
+		m.log.Info("Person updated, calling all plugins", "person_id", person.Person, "name", person.Name)
+		m.plugins.ParseData(person)
+	}
+}

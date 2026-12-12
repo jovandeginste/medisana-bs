@@ -1,25 +1,40 @@
+# Default Bluetooth device adapter (see `go-ble` documentation)
 device = "default"
-scanDuration = "30s" # Should be around half the time your scale sends the data
-deviceID = "AA:BB:CC:DD:EE:FF" # MAC address of your scale
+# Should be around half the time your scale sends its data
+scanDuration = "30s"
+# MAC address of your scale
+deviceID = "AA:BB:CC:DD:EE:FF"
+# Time to wait before disconnecting from the scale
 sub = "15s"
+# Directory with the CSV history (one file per person ID)
 csvDir = "./csv"
-# time_offset = 1262304000 # seconds for BS410
-timeOffset = 0 # seconds for most BS devices
+# Seconds to add to the scale's timestamps (1262304000 for a BS410, 0 for most other BS devices)
+timeOffset = 0
+# Read payloads from ./testdata instead of Bluetooth (useful to test plugins)
+fakeit = false
+
+[people]
+  [people.Example]
+    ID = 1
 
 [plugins]
-[plugins.mail]
-Server=        "localhost:25" # Enter your smtp server
-SenderName=    "Your scale"
-SenderAddress= "your.address+scale@example.com"
-TemplateFile=  "templates/mail/default.html"
-Subject=       "New data received"
-Metrics=       5
-[plugins.mail.Recipients]
-[plugins.mail.Recipients.1]
-Name=    "Her Name"
-Address= ["her.name@example.com"]
-[plugins.mail.Recipients.2]
-Name=    "His Name"
-Address= ["his.name@example.com", "someone.else@example.com"]
-[plugins.csv]
-Dir = "./csv"
+  [plugins.csv]
+    Dir = "./csv"
+
+  [plugins.mail]
+    SenderAddress = "your.address+scale@example.com"
+    SenderName    = "Your scale"
+    Server        = "localhost:25"
+    # Leave TemplateFile empty to use the built-in HTML template, or point it at your own Go template.
+    # TemplateFile = "templates/mail/default.html"
+    Metrics = 5
+    Subject = "New measurement"
+
+    [plugins.mail.Recipients.1]
+      Address = ["example@example.com"]
+      Name    = "Example"
+
+  [plugins.mqtt]
+    host     = "tcp://localhost:1883"
+    password = ""
+    username = ""

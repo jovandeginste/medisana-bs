@@ -1,0 +1,36 @@
+package mail
+
+import "strconv"
+
+templ Default(data Data) {
+	<p>{ data.PersonName } heeft zojuist op de weegschaal gestaan.</p>
+	<p>Dit is een overzicht van de laatste { strconv.Itoa(len(data.Metrics)) } metingen:</p>
+	<table style={ tableStyle }>
+		<tr>
+			<th style={ headerStyle }>Datum</th>
+			<th style={ headerStyle }>Gewicht (kg)</th>
+			<th style={ headerStyle }>Vet (%)</th>
+			<th style={ headerStyle }>Spieren (%)</th>
+			<th style={ headerStyle }>Botten (kg)</th>
+			<th style={ headerStyle }>Water (%)</th>
+			<th style={ headerStyle }>kCal</th>
+			<th style={ headerStyle }>BMI</th>
+		</tr>
+		for _, metric := range data.Metrics {
+			<tr style="background-color: #fff">
+				<td style={ cellStyle }>{ metric.Annotations.Time.Format("02/01/06 15:04") }</td>
+				<td style={ deltaStyle(float64(metric.Annotations.DeltaWeight), false) }>{ metric.Body.Weight }</td>
+				<td style={ deltaStyle(float64(metric.Annotations.DeltaFat), false) }>{ metric.Body.Fat }</td>
+				<td style={ deltaStyle(float64(metric.Annotations.DeltaMuscle), true) }>{ metric.Body.Muscle }</td>
+				<td style={ deltaStyle(float64(metric.Annotations.DeltaBone), true) }>{ metric.Body.Bone }</td>
+				<td style={ deltaStyle(float64(metric.Annotations.DeltaTbw), true) }>{ metric.Body.Tbw }</td>
+				<td style={ deltaStyle(float64(metric.Annotations.DeltaKcal), false) }>{ metric.Body.Kcal }</td>
+				<td style={ deltaStyle(float64(metric.Annotations.DeltaBmi), false) }>{ metric.Body.Bmi }</td>
+			</tr>
+		}
+	</table>
+	<p>Meer gegevens vind je <a href={ templ.URL("https://scale.dwarfy.be/?p=" + strconv.Itoa(data.PersonID)) }>hier</a></p>
+	<br/>
+	<p>Groeten,</p>
+	<p>De weegschaal.</p>
+}
