@@ -28,8 +28,7 @@ func TestInitPersonsFailsOnBrokenCSV(t *testing.T) {
 		People: map[string]config.PersonConfig{"Test": {ID: 1}},
 	}
 
-	manager, err := plugins.NewManager(cfg, testLogger())
-	require.NoError(t, err)
+	manager := plugins.NewManager(cfg, testLogger())
 
 	monitor := New(cfg, manager, testLogger())
 
@@ -38,8 +37,7 @@ func TestInitPersonsFailsOnBrokenCSV(t *testing.T) {
 
 func TestUpdatePersonRecalculatesBMI(t *testing.T) {
 	cfg := config.Config{}
-	manager, err := plugins.NewManager(cfg, testLogger())
-	require.NoError(t, err)
+	manager := plugins.NewManager(cfg, testLogger())
 
 	monitor := New(cfg, manager, testLogger())
 	monitor.persons[1] = &model.PersonMetrics{Person: 1, BodyMetrics: map[int]model.BodyMetric{}}

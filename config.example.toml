@@ -34,7 +34,8 @@ fakeit = false
       Address = ["example@example.com"]
       Name    = "Example"
 
-  [plugins.mqtt]
-    host     = "tcp://localhost:1883"
-    password = ""
-    username = ""
+  # Uncomment to publish measurements to an MQTT broker (Home Assistant).
+  # [plugins.mqtt]
+  #   host     = "tcp://localhost:1883"
+  #   password = ""
+  #   username = ""

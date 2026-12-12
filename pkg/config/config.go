@@ -65,7 +65,6 @@ type PluginConfig struct {
 	TemplateFile  string                   `toml:"TemplateFile"`
 	Subject       string                   `toml:"Subject"`
 	Metrics       int                      `toml:"Metrics"`
-	StartTLS      bool                     `toml:"StartTLS"`
 	Recipients    map[string]MailRecipient `toml:"Recipients"`
 	Dir           string                   `toml:"Dir"`
 	Host          string                   `toml:"host"`

@@ -53,7 +53,7 @@ type namedPlugin struct {
 }
 
 // NewManager initializes every plugin that is both configured and registered.
-func NewManager(cfg config.Config, log *slog.Logger) (*Manager, error) {
+func NewManager(cfg config.Config, log *slog.Logger) *Manager {
 	registryMu.Lock()
 	defer registryMu.Unlock()
 
@@ -80,7 +80,7 @@ func NewManager(cfg config.Config, log *slog.Logger) (*Manager, error) {
 		m.log.Info("Plugin initialized", "name", plugin.Name())
 	}
 
-	return m, nil
+	return m
 }
 
 // ParseData sends new data for a person to every configured plugin concurrently.
