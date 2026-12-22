@@ -5,3 +5,4 @@ csv/*
 testdata
 config.toml
 templates/custom/
+.direnv/

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>medisana-bs setup</title>
+<style>
+:root { color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; }
+body { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; line-height: 1.45; }
+h1 { font-size: 1.5rem; margin-bottom: .25rem; }
+h2 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; border-bottom: 1px solid #8886; padding-bottom: .25rem; }
+label { display: block; margin: .65rem 0 .2rem; font-size: .9rem; }
+input { width: 100%; box-sizing: border-box; padding: .45rem .55rem; font: inherit; border: 1px solid #8888; border-radius: .35rem; background: transparent; color: inherit; }
+.hint { font-size: .82rem; opacity: .75; margin-top: .2rem; }
+.status { margin: .75rem 0 1rem; padding: .6rem .75rem; border: 1px solid #8886; border-radius: .35rem; font-size: .9rem; }
+.message { margin: .75rem 0; padding: .6rem .75rem; border: 1px solid #d55; border-radius: .35rem; }
+.message:empty { display: none; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: .25rem 1rem; }
+@media (max-width: 34rem) { .grid { grid-template-columns: 1fr; } }
+button { margin-top: 1.5rem; padding: .6rem 1.1rem; font: inherit; font-weight: 600; border: 0; border-radius: .35rem; background: #3b82f6; color: #fff; cursor: pointer; }
+button:hover { background: #2563eb; }
+code { font-size: .9em; }
+</style>
+</head>
+<body>
+<h1>medisana-bs</h1>
+<p class="hint">Bluetooth scale to MQTT bridge</p>
+<div class="status"><strong>Mode:</strong> {{mode}} &middot; <strong>IP:</strong> {{ip}}</div>
+<p class="message">{{message}}</p>
+<form method="post" action="/save" autocomplete="off">
+<h2>WiFi</h2>
+<label for="wifiSSID">SSID</label>
+<input id="wifiSSID" name="wifiSSID" value="{{wifiSSID}}" maxlength="32" required>
+<label for="wifiPassword">Password</label>
+<input id="wifiPassword" name="wifiPassword" type="password" value="{{wifiPassword}}" maxlength="64">
+<div class="hint">If the device cannot connect, it starts the <code>medisana-bs-setup</code> access point (password <code>medisana-bs</code>) at <code>http://192.168.4.1</code>.</div>
+
+<h2>Scale</h2>
+<label for="deviceID">Scale Bluetooth address</label>
+<input id="deviceID" name="deviceID" value="{{deviceID}}" placeholder="AA:BB:CC:DD:EE:FF" pattern="[0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){4}" required>
+<label for="device">Device name (used in Home Assistant topics)</label>
+<input id="device" name="device" value="{{device}}" maxlength="32" required>
+<label for="timeOffset">Time offset (seconds)</label>
+<input id="timeOffset" name="timeOffset" type="number" min="0" max="2147483646" value="{{timeOffset}}">
+<div class="hint">Use 1262304000 for a BS410, 0 for most other BS devices.</div>
+
+<h2>MQTT / Home Assistant</h2>
+<label for="mqttHost">Broker address</label>
+<input id="mqttHost" name="mqttHost" value="{{mqttHost}}" placeholder="tcp://192.168.0.4:1883" maxlength="128">
+<div class="hint">Leave empty to disable publishing. Port 1883 is assumed when omitted.</div>
+<label for="mqttUsername">Username</label>
+<input id="mqttUsername" name="mqttUsername" value="{{mqttUsername}}" maxlength="128">
+<label for="mqttPassword">Password</label>
+<input id="mqttPassword" name="mqttPassword" type="password" value="{{mqttPassword}}" maxlength="128">
+<label for="ntpHost">NTP host</label>
+<input id="ntpHost" name="ntpHost" value="{{ntpHost}}" maxlength="64" required>
+
+<h2>People</h2>
+<div class="hint">Optional names for person IDs 1 to 8. Leave blank to use "Person 1", "Person 2", ...</div>
+<div class="grid">
+<label>Person 1<input name="person1" value="{{person1}}" maxlength="31"></label>
+<label>Person 2<input name="person2" value="{{person2}}" maxlength="31"></label>
+<label>Person 3<input name="person3" value="{{person3}}" maxlength="31"></label>
+<label>Person 4<input name="person4" value="{{person4}}" maxlength="31"></label>
+<label>Person 5<input name="person5" value="{{person5}}" maxlength="31"></label>
+<label>Person 6<input name="person6" value="{{person6}}" maxlength="31"></label>
+<label>Person 7<input name="person7" value="{{person7}}" maxlength="31"></label>
+<label>Person 8<input name="person8" value="{{person8}}" maxlength="31"></label>
+</div>
+
+<button type="submit">Save and reboot</button>
+</form>
+</body>
+</html>
