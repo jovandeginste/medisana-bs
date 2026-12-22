@@ -46,7 +46,9 @@ func (p *publisher) publishUpdates(state *scaleState) error {
 	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
 
 	client := mqtt.NewClient(mqtt.ClientConfig{
-		Decoder: mqtt.DecoderNoAlloc{UserBuffer: make([]byte, 512)},
+		// Only CONNECT/CONNACK and publishes are used; CONNACK needs no
+		// decoder buffer, and skipping it avoids another heap allocation.
+		Decoder: mqtt.DecoderNoAlloc{},
 	})
 
 	var vc mqtt.VariablesConnect
@@ -69,8 +71,9 @@ func (p *publisher) publishUpdates(state *scaleState) error {
 	}
 
 	updates := state.updates()
+	payload := make([]byte, 0, 384)
 	for _, update := range updates {
-		if err := p.publishPerson(client, update); err != nil {
+		if err := p.publishPerson(client, update, payload); err != nil {
 			return err
 		}
 	}
@@ -86,8 +89,9 @@ func (p *publisher) publishUpdates(state *scaleState) error {
 	return nil
 }
 
-func (p *publisher) publishPerson(client *mqtt.Client, update pendingUpdate) error {
+func (p *publisher) publishPerson(client *mqtt.Client, update pendingUpdate, scratch []byte) error {
 	identifier := personIdentifier(p.cfg.Device, update.ID)
+	stateTopicName := stateTopic(identifier)
 
 	if !p.discovered[update.ID-1] {
 		publishFlags, err := mqtt.NewPublishFlags(mqtt.QoS0, false, false)
@@ -96,7 +100,8 @@ func (p *publisher) publishPerson(client *mqtt.Client, update pendingUpdate) err
 		}
 
 		for _, m := range haMeasurements {
-			if err := publishMessage(client, publishFlags, discoveryTopic(identifier, m.HAValue), buildDiscoveryPayload(p.cfg.Device, update.ID, m)); err != nil {
+			payload := appendDiscoveryPayload(scratch[:0], identifier, stateTopicName, p.cfg.Device, m)
+			if err := publishMessage(client, publishFlags, discoveryTopic(identifier, m.HAValue), payload); err != nil {
 				return err
 			}
 		}
@@ -109,7 +114,9 @@ func (p *publisher) publishPerson(client *mqtt.Client, update pendingUpdate) err
 		return err
 	}
 
-	return publishMessage(client, publishFlags, stateTopic(identifier), buildStatePayload(update.Metric))
+	payload := appendStatePayload(scratch[:0], update.Metric)
+
+	return publishMessage(client, publishFlags, stateTopicName, payload)
 }
 
 func publishMessage(client *mqtt.Client, flags mqtt.PacketFlags, topic string, payload []byte) error {

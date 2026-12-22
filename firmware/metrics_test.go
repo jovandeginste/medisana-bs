@@ -79,6 +79,34 @@ func TestScaleStateMergeDifferentTimestamps(t *testing.T) {
 	}
 }
 
+func TestScaleStateReplayDoesNotMarkUpdated(t *testing.T) {
+	cfg := validTestConfig()
+	state := new(scaleState)
+
+	person := PartialMetric{Person: PersonData{Valid: true, Person: 2, Size: 180}}
+	weight := PartialMetric{Weight: WeightData{Valid: true, Weight: 80, Timestamp: 200, Person: 2}}
+	body := PartialMetric{Body: BodyData{Valid: true, Timestamp: 100, Person: 2, Kcal: 1817, Fat: 20.2, Tbw: 59, Muscle: 44.5, Bone: 4.9}}
+
+	state.apply(cfg, &person)
+	state.apply(cfg, &weight)
+	state.apply(cfg, &body)
+	state.clearUpdates()
+
+	if state.apply(cfg, &person) || state.apply(cfg, &weight) || state.apply(cfg, &body) {
+		t.Fatal("replayed history reported a change")
+	}
+
+	if state.hasUpdates() {
+		t.Fatal("replayed history marked the person updated")
+	}
+
+	changedBody := body
+	changedBody.Body.Fat = 21
+	if !state.apply(cfg, &changedBody) || !state.hasUpdates() {
+		t.Fatal("changed body value was ignored")
+	}
+}
+
 func TestScaleStateInvalidPerson(t *testing.T) {
 	cfg := validTestConfig()
 

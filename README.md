@@ -155,7 +155,13 @@ classic ESP32 with smaller goroutine stacks and the firmware uses smaller TCP bu
 Configuration is stored in two alternating raw flash sectors at the end of the 4 MB flash area,
 so it survives reflashing and power loss during a save.
 
-The scale clock is synchronised via NTP before the scale monitor starts. MQTT publishes use QoS 0
-and plain TCP (`tcp://host:1883`; port 1883 is assumed when omitted). If WiFi fails, the device
-sets a marker on flash and reboots into the setup access point, so it can be reconfigured without
-reflashing.
+On classic ESP32 WiFi stays initialized but disconnected while BLE scanning. It is brought up on
+demand: briefly when the scale is detected and NTP has not yet synced (the scale needs the time
+command before it sends measurements), and once after a measurement to publish pending MQTT
+updates, then stopped again before scanning resumes. Other targets keep the station link connected
+for the portal and hourly NTP resync.
+
+The scale clock is synchronised via NTP, with retries after startup if the network is not ready yet.
+MQTT publishes use QoS 0 and plain TCP (`tcp://host:1883`; port 1883 is assumed when omitted). If
+WiFi fails, the device sets a marker on flash and reboots into the setup access point, so it can be
+reconfigured without reflashing.

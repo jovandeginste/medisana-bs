@@ -19,10 +19,11 @@ const (
 var bleAdapter = bluetooth.DefaultAdapter
 
 var (
-	uuidPerson  = mustParseUUID("8a82")
-	uuidWeight  = mustParseUUID("8a21")
-	uuidBody    = mustParseUUID("8a22")
-	uuidCommand = mustParseUUID("8a81")
+	uuidScaleService = mustParseUUID("78b2")
+	uuidPerson       = mustParseUUID("8a82")
+	uuidWeight       = mustParseUUID("8a21")
+	uuidBody         = mustParseUUID("8a22")
+	uuidCommand      = mustParseUUID("8a81")
 )
 
 func mustParseUUID(s string) bluetooth.UUID {
@@ -40,15 +41,24 @@ type scaleMonitor struct {
 	state        *scaleState
 	targetMAC    bluetooth.MAC
 	disconnected chan struct{}
+	synced       bool
+	nextResync   time.Time
+	resync       func() bool
+	wifiUp       func() error
+	wifiDown     func()
 }
 
-func runScaleMonitor(cfg Config, resync func()) {
+func runScaleMonitor(cfg Config, synced bool, resync func() bool, wifiUp func() error, wifiDown func()) {
 	monitor := &scaleMonitor{
 		cfg:          cfg,
 		pub:          newPublisher(cfg),
 		state:        new(scaleState),
 		targetMAC:    parseMAC(cfg.DeviceID),
 		disconnected: make(chan struct{}, 1),
+		synced:       synced,
+		resync:       resync,
+		wifiUp:       wifiUp,
+		wifiDown:     wifiDown,
 	}
 
 	bleAdapter.SetConnectionStateHandler(func(_ bluetooth.Device, state bluetooth.ConnectionState) {
@@ -72,12 +82,18 @@ func runScaleMonitor(cfg Config, resync func()) {
 
 	println("BLE ready, monitoring scale", cfg.DeviceID)
 
-	nextResync := time.Now().Add(time.Hour)
+	monitor.nextResync = time.Now().Add(time.Hour)
+	if deferredWiFi {
+		if !monitor.synced {
+			monitor.nextResync = time.Now()
+		}
+	} else if !monitor.synced {
+		monitor.nextResync = time.Now().Add(ntpRetryDelay)
+	}
 
 	for {
-		if resync != nil && !time.Now().Before(nextResync) {
-			resync()
-			nextResync = time.Now().Add(time.Hour)
+		if !deferredWiFi {
+			monitor.syncIfDue()
 		}
 
 		if err := monitor.scan(); err != nil {
@@ -85,6 +101,56 @@ func runScaleMonitor(cfg Config, resync func()) {
 		}
 
 		time.Sleep(bleRetryDelay)
+	}
+}
+
+func (m *scaleMonitor) syncIfDue() {
+	if m.resync == nil || time.Now().Before(m.nextResync) {
+		return
+	}
+
+	if m.resync() {
+		m.synced = true
+		m.nextResync = time.Now().Add(time.Hour)
+	} else if m.synced {
+		m.nextResync = time.Now().Add(time.Hour)
+	} else {
+		m.nextResync = time.Now().Add(ntpRetryDelay)
+	}
+}
+
+func (m *scaleMonitor) publish() {
+	if !m.state.hasUpdates() {
+		return
+	}
+
+	if m.wifiUp == nil {
+		if err := m.pub.publishUpdates(m.state); err != nil {
+			println("MQTT publish failed:", err.Error())
+		}
+
+		return
+	}
+
+	if err := m.wifiUp(); err != nil {
+		println("WiFi connection failed:", err.Error())
+
+		if m.wifiDown != nil {
+			m.wifiDown()
+		}
+
+		return
+	}
+
+	m.syncIfDue()
+	publishErr := m.pub.publishUpdates(m.state)
+
+	if m.wifiDown != nil {
+		m.wifiDown()
+	}
+
+	if publishErr != nil {
+		println("MQTT publish failed:", publishErr.Error())
 	}
 }
 
@@ -136,6 +202,25 @@ func (m *scaleMonitor) scan() error {
 
 	println("scale found, connecting")
 	runtime.GC()
+
+	if deferredWiFi && !m.synced && m.wifiUp != nil && !time.Now().Before(m.nextResync) {
+		if err := m.wifiUp(); err != nil {
+			println("WiFi connection failed:", err.Error())
+
+			if m.wifiDown != nil {
+				m.wifiDown()
+			}
+
+			return err
+		}
+
+		m.syncIfDue()
+
+		if m.wifiDown != nil {
+			m.wifiDown()
+		}
+	}
+
 	device, err := bleAdapter.Connect(addr, bluetooth.ConnectionParams{})
 	if err != nil {
 		return errors.New("connect: " + err.Error())
@@ -147,9 +232,7 @@ func (m *scaleMonitor) scan() error {
 		println("disconnect:", disconnectErr.Error())
 	}
 
-	if publishErr := m.pub.publishUpdates(m.state); publishErr != nil {
-		println("MQTT publish failed:", publishErr.Error())
-	}
+	m.publish()
 
 	return err
 }
@@ -160,22 +243,15 @@ func waitForScale(mac bluetooth.MAC, timeout time.Duration) (bluetooth.Address, 
 	var (
 		found bool
 		addr  bluetooth.Address
-		start = time.Now()
 	)
 
-	err := bleAdapter.Scan(func(adapter *bluetooth.Adapter, result bluetooth.ScanResult) {
+	err := bleAdapter.ScanWithTimeout(func(adapter *bluetooth.Adapter, result bluetooth.ScanResult) {
 		if result.Address.MAC == mac {
 			found = true
 			addr = result.Address
 			_ = adapter.StopScan()
-
-			return
 		}
-
-		if time.Since(start) >= timeout {
-			_ = adapter.StopScan()
-		}
-	})
+	}, timeout)
 	if err != nil {
 		return bluetooth.Address{}, false, errors.New("scan: " + err.Error())
 	}
@@ -225,9 +301,14 @@ func (s *scaleCharacteristics) has(u bluetooth.UUID) bool {
 func (m *scaleMonitor) handleSession(device bluetooth.Device) error {
 	println("discovering scale services...")
 
-	services, err := device.DiscoverServices(nil)
+	services, err := device.DiscoverServices([]bluetooth.UUID{uuidScaleService})
 	if err != nil {
-		return errors.New("discover services: " + err.Error())
+		println("scale service not found, scanning all services")
+
+		services, err = device.DiscoverServices(nil)
+		if err != nil {
+			return errors.New("discover services: " + err.Error())
+		}
 	}
 
 	wanted := []bluetooth.UUID{uuidPerson, uuidWeight, uuidBody, uuidCommand}
@@ -281,10 +362,11 @@ func (m *scaleMonitor) handleSession(device bluetooth.Device) error {
 
 	println("subscribing to scale characteristics...")
 
-	metrics := make(chan *PartialMetric, 8)
+	metrics := make(chan PartialMetric, 8)
 	onData := func(buf []byte) {
-		metric, err := Decode(buf, m.cfg.TimeOffset)
-		if err != nil {
+		var metric PartialMetric
+
+		if err := decodeInto(buf, m.cfg.TimeOffset, &metric); err != nil {
 			println("decode:", err.Error())
 
 			return
@@ -311,23 +393,27 @@ func (m *scaleMonitor) handleSession(device bluetooth.Device) error {
 	println("scale subscribed")
 
 	if chars.haveCommand {
-		payload := generateTime()
-
-		var writeErr error
-
-		switch {
-		case chars.command.Permissions().Write():
-			_, writeErr = chars.command.Write(payload)
-		case chars.command.Permissions().WriteWithoutResponse():
-			_, writeErr = chars.command.WriteWithoutResponse(payload)
-		default:
-			writeErr = errors.New("scale command characteristic is not writable")
-		}
-
-		if writeErr != nil {
-			println("write scale time:", writeErr.Error())
+		if !m.synced {
+			println("scale time skipped: NTP not synced")
 		} else {
-			println("scale time sent")
+			payload := generateTime()
+
+			var writeErr error
+
+			switch {
+			case chars.command.Permissions().Write():
+				_, writeErr = chars.command.Write(payload)
+			case chars.command.Permissions().WriteWithoutResponse():
+				_, writeErr = chars.command.WriteWithoutResponse(payload)
+			default:
+				writeErr = errors.New("scale command characteristic is not writable")
+			}
+
+			if writeErr != nil {
+				println("write scale time:", writeErr.Error())
+			} else {
+				println("scale time sent")
+			}
 		}
 	} else {
 		println("scale command characteristic not found")
@@ -342,7 +428,7 @@ wait:
 	for {
 		select {
 		case metric := <-metrics:
-			m.state.apply(m.cfg, metric)
+			m.state.apply(m.cfg, &metric)
 		case <-m.disconnected:
 			println("scale disconnected")
 			break wait
@@ -355,7 +441,7 @@ wait:
 	for {
 		select {
 		case metric := <-metrics:
-			m.state.apply(m.cfg, metric)
+			m.state.apply(m.cfg, &metric)
 		default:
 			return nil
 		}

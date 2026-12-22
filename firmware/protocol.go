@@ -131,36 +131,46 @@ func sanitizeTimestamp(timestamp, timeOffset int64) int64 {
 
 // Decode converts a raw scale payload into a partial metric.
 func Decode(data []byte, timeOffset int64) (*PartialMetric, error) {
-	if len(data) == 0 {
-		return nil, errors.New("empty payload")
+	result := new(PartialMetric)
+	if err := decodeInto(data, timeOffset, result); err != nil {
+		return nil, err
 	}
 
-	result := new(PartialMetric)
+	return result, nil
+}
+
+// decodeInto converts a raw scale payload into an existing partial metric.
+func decodeInto(data []byte, timeOffset int64, result *PartialMetric) error {
+	if len(data) == 0 {
+		return errors.New("empty payload")
+	}
+
+	*result = PartialMetric{}
 
 	switch data[0] {
 	case 0x84:
 		if len(data) < 9 {
-			return nil, fmt.Errorf("person payload too short: %d bytes", len(data))
+			return fmt.Errorf("person payload too short: %d bytes", len(data))
 		}
 
 		result.Person = decodePerson(data)
 	case 0x1D:
 		if len(data) < 14 {
-			return nil, fmt.Errorf("weight payload too short: %d bytes", len(data))
+			return fmt.Errorf("weight payload too short: %d bytes", len(data))
 		}
 
 		result.Weight = decodeWeight(data, timeOffset)
 	case 0x6F:
 		if len(data) < 16 {
-			return nil, fmt.Errorf("body payload too short: %d bytes", len(data))
+			return fmt.Errorf("body payload too short: %d bytes", len(data))
 		}
 
 		result.Body = decodeBody(data, timeOffset)
 	default:
-		return nil, fmt.Errorf("unhandled data: [% X]", data)
+		return fmt.Errorf("unhandled data: [% X]", data)
 	}
 
-	return result, nil
+	return nil
 }
 
 // generateTime returns the payload that sets the scale's clock.

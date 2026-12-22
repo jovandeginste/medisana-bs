@@ -55,48 +55,97 @@ func main() {
 		return
 	}
 
-	println("connecting to WiFi", cfg.WiFiSSID)
-
-	link, err := connectStation(cfg)
-	if err != nil {
-		println("WiFi connection failed:", err.Error())
-		println("rebooting into setup AP")
-
-		if markErr := store.setForceAP(true); markErr != nil {
-			println("could not store force-AP marker:", markErr.Error())
-		}
-
-		time.Sleep(250 * time.Millisecond)
-		machine.CPUReset()
-
-		return
-	}
-
-	ip := setupAPAddress
-	if addr, addrErr := link.Addr(); addrErr == nil {
-		ip = addr.String()
-	}
-
-	println("WiFi connected, IP:", ip)
-
-	if !lowMemory {
-		servePortal(link, "Station mode", ip)
-	}
-
+	link := newStationLink()
 	host := cfg.NTPHost
 	if host == "" {
 		host = defaultNTPHost
 	}
 
-	for !syncNTP(link, host) {
-		time.Sleep(ntpRetryDelay)
+	var (
+		synced   bool
+		wifiUp   func() error
+		wifiDown func()
+	)
+
+	if deferredWiFi {
+		println("initializing WiFi for on-demand use")
+		if err := espradio.Enable(espradio.Config{}); err != nil {
+			println("WiFi init failed:", err.Error())
+		}
+
+		wifiUp = func() error {
+			println("connecting to WiFi", cfg.WiFiSSID)
+			if err := connectStation(cfg, link); err != nil {
+				println("WiFi connection failed:", err.Error())
+				println("rebooting into setup AP")
+
+				if markErr := store.setForceAP(true); markErr != nil {
+					println("could not store force-AP marker:", markErr.Error())
+				}
+
+				time.Sleep(250 * time.Millisecond)
+				machine.CPUReset()
+
+				return err
+			}
+
+			println("WiFi connected")
+
+			return nil
+		}
+		wifiDown = func() {
+			link.NetDisconnect()
+
+			if err := espradio.Stop(); err != nil {
+				println("WiFi stop failed:", err.Error())
+			} else {
+				println("WiFi disconnected")
+			}
+		}
+	} else {
+		println("connecting to WiFi", cfg.WiFiSSID)
+
+		if err := connectStation(cfg, link); err != nil {
+			println("WiFi connection failed:", err.Error())
+			println("rebooting into setup AP")
+
+			if markErr := store.setForceAP(true); markErr != nil {
+				println("could not store force-AP marker:", markErr.Error())
+			}
+
+			time.Sleep(250 * time.Millisecond)
+			machine.CPUReset()
+
+			return
+		}
+
+		ip := setupAPAddress
+		if addr, addrErr := link.Addr(); addrErr == nil {
+			ip = addr.String()
+		}
+
+		println("WiFi connected, IP:", ip)
+
+		if !lowMemory {
+			servePortal(link, "Station mode", ip)
+		}
+
+		for attempt := 0; attempt < 2; attempt++ {
+			if syncNTP(link, host) {
+				synced = true
+				break
+			}
+			if attempt == 0 {
+				time.Sleep(ntpRetryDelay)
+			}
+		}
 	}
 
 	runtime.GC()
-	runScaleMonitor(cfg, func() { syncNTP(link, host) })
+	runScaleMonitor(cfg, synced, func() bool { return syncNTP(link, host) }, wifiUp, wifiDown)
 }
 
-func connectStation(cfg Config) (*linkpkg.Esplink, error) {
+func newStationLink() *linkpkg.Esplink {
 	// Keep TCP buffers modest: classic ESP32 has only ~88KB of Go heap.
 	link := &linkpkg.Esplink{
 		TCP: linkpkg.TCPConfig{
@@ -108,6 +157,10 @@ func connectStation(cfg Config) (*linkpkg.Esplink, error) {
 	}
 	netdev.UseNetdev(link)
 
+	return link
+}
+
+func connectStation(cfg Config, link *linkpkg.Esplink) error {
 	var lastErr error
 
 	for attempt := 1; attempt <= 2; attempt++ {
@@ -119,7 +172,7 @@ func connectStation(cfg Config) (*linkpkg.Esplink, error) {
 			Hostname:   "medisana-bs",
 		})
 		if err == nil {
-			return link, nil
+			return nil
 		}
 
 		lastErr = err
@@ -127,7 +180,7 @@ func connectStation(cfg Config) (*linkpkg.Esplink, error) {
 		time.Sleep(2 * time.Second)
 	}
 
-	return nil, lastErr
+	return lastErr
 }
 
 func runSetupAP(mode string) {

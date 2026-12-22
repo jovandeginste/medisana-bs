@@ -145,9 +145,13 @@ func append2(dst []byte, n int) []byte {
 // buildDiscoveryPayload builds the Home Assistant MQTT discovery payload.
 func buildDiscoveryPayload(device string, personID int, m haMeasurement) []byte {
 	identifier := personIdentifier(device, personID)
+
+	return appendDiscoveryPayload(make([]byte, 0, 384), identifier, stateTopic(identifier), device, m)
+}
+
+func appendDiscoveryPayload(b []byte, identifier, stateTopicName, device string, m haMeasurement) []byte {
 	measurementID := identifier + "_" + m.HAValue
 
-	b := make([]byte, 0, 384)
 	b = append(b, `{"name":`...)
 	b = appendJSONString(b, m.Name)
 	b = append(b, `,"value_template":`...)
@@ -161,7 +165,7 @@ func buildDiscoveryPayload(device string, personID int, m haMeasurement) []byte 
 	b = append(b, `,"icon":`...)
 	b = appendJSONString(b, "mdi:"+m.Icon)
 	b = append(b, `,"state_topic":`...)
-	b = appendJSONString(b, stateTopic(identifier))
+	b = appendJSONString(b, stateTopicName)
 	b = append(b, `,"object_id":`...)
 	b = appendJSONString(b, measurementID)
 	b = append(b, `,"unique_id":`...)
@@ -189,7 +193,10 @@ func buildDiscoveryPayload(device string, personID int, m haMeasurement) []byte 
 
 // buildStatePayload builds the measurement state payload.
 func buildStatePayload(metric BodyMetric) []byte {
-	b := make([]byte, 0, 192)
+	return appendStatePayload(make([]byte, 0, 192), metric)
+}
+
+func appendStatePayload(b []byte, metric BodyMetric) []byte {
 	b = append(b, `{"name":`...)
 	b = appendJSONString(b, metric.Name)
 	b = append(b, `,"timestamp":`...)

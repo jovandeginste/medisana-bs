@@ -24,6 +24,7 @@ const (
 	recordHeaderSize  = 11
 	recordFooterSize  = 4
 	recordMaxPayload  = maxConfigBytes
+	recordMaxSize     = recordHeaderSize + recordMaxPayload + recordFooterSize
 	recordSectorSize  = 4096
 	recordNumSlots    = 2
 	recordFlagForceAP = 1

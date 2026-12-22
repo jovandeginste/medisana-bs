@@ -29,7 +29,8 @@ type personState struct {
 }
 
 // scaleState merges partial scale payloads into the latest measurement per person.
-// It mirrors the merging rules of the host monitor in pkg/scale/monitor.go.
+// Weight and body records carry independent timestamps, so keep the latest
+// weight and the latest body composition independently and combine them.
 type scaleState struct {
 	people [maxPersonID]personState
 }
@@ -52,20 +53,30 @@ func (s *scaleState) apply(cfg Config, pm *PartialMetric) bool {
 
 	if pm.Person.Valid {
 		if p := s.person(pm.Person.Person); p != nil {
+			name := cfg.PersonName(pm.Person.Person)
+			personChanged := p.Gender != pm.Person.Gender ||
+				p.Age != pm.Person.Age ||
+				p.Size != pm.Person.Size ||
+				p.Activity != pm.Person.Activity
+
 			p.Gender = pm.Person.Gender
 			p.Age = pm.Person.Age
 			p.Size = pm.Person.Size
 			p.Activity = pm.Person.Activity
 
 			if p.hasWeight {
+				oldBmi := p.Metric.Bmi
+				oldName := p.Metric.Name
 				if p.Metric.Weight > 0 && p.Size > 0 {
 					p.Metric.Bmi = bmi(p.Metric.Weight, p.Size)
 				}
 
-				p.Metric.Name = cfg.PersonName(pm.Person.Person)
+				p.Metric.Name = name
 				p.Has = true
-				p.Updated = true
-				changed = true
+				if personChanged || p.Metric.Bmi != oldBmi || p.Metric.Name != oldName {
+					p.Updated = true
+					changed = true
+				}
 			}
 		}
 	}
@@ -73,7 +84,8 @@ func (s *scaleState) apply(cfg Config, pm *PartialMetric) bool {
 	if pm.Weight.Valid {
 		if p := s.person(pm.Weight.Person); p != nil {
 			ts := pm.Weight.Timestamp
-			if !p.hasWeight || ts >= p.weightTimestamp {
+			if !p.hasWeight || ts > p.weightTimestamp ||
+				(ts == p.weightTimestamp && p.Metric.Weight != pm.Weight.Weight) {
 				p.hasWeight = true
 				p.weightTimestamp = ts
 				p.Has = true
@@ -96,7 +108,14 @@ func (s *scaleState) apply(cfg Config, pm *PartialMetric) bool {
 	if pm.Body.Valid {
 		if p := s.person(pm.Body.Person); p != nil {
 			ts := pm.Body.Timestamp
-			if !p.hasBody || ts >= p.bodyTimestamp {
+			sameBody := p.hasBody &&
+				p.Metric.Kcal == pm.Body.Kcal &&
+				p.Metric.Fat == pm.Body.Fat &&
+				p.Metric.Tbw == pm.Body.Tbw &&
+				p.Metric.Muscle == pm.Body.Muscle &&
+				p.Metric.Bone == pm.Body.Bone
+			if !p.hasBody || ts > p.bodyTimestamp ||
+				(ts == p.bodyTimestamp && !sameBody) {
 				p.hasBody = true
 				p.bodyTimestamp = ts
 				p.Has = true

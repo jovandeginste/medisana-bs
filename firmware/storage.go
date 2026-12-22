@@ -40,7 +40,7 @@ func (s *storage) loadConfig() (Config, bool, error) {
 	var bestForce bool
 	var bestPayload []byte
 
-	buf := make([]byte, recordSectorSize)
+	buf := make([]byte, recordMaxSize)
 
 	scan := func(base int64, atEnd bool) error {
 		for slot := 0; slot < recordNumSlots; slot++ {

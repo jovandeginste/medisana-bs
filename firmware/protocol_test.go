@@ -85,6 +85,26 @@ func TestDecodePerson(t *testing.T) {
 	}
 }
 
+func TestDecodeIntoClearsPreviousResult(t *testing.T) {
+	var metric PartialMetric
+
+	if err := decodeInto(mustHex(t, "1dd61f00fe5427240e00000000020900000000"), 0, &metric); err != nil {
+		t.Fatalf("decodeInto weight: %v", err)
+	}
+
+	if !metric.Weight.Valid {
+		t.Fatal("weight not decoded")
+	}
+
+	if err := decodeInto(mustHex(t, "6f5427240e021907caf04ef2bdf131f0000000"), 0, &metric); err != nil {
+		t.Fatalf("decodeInto body: %v", err)
+	}
+
+	if metric.Weight.Valid || !metric.Body.Valid {
+		t.Fatalf("stale fields after reuse: %+v", metric)
+	}
+}
+
 func TestDecodeInvalid(t *testing.T) {
 	for _, payload := range [][]byte{
 		nil,

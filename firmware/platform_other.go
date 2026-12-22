@@ -2,4 +2,7 @@
 
 package main
 
-const lowMemory = false
+const (
+	lowMemory    = false
+	deferredWiFi = false
+)

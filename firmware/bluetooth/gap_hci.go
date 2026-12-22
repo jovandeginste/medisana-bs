@@ -35,6 +35,16 @@ const (
 
 // Scan starts a BLE scan.
 func (a *Adapter) Scan(callback func(*Adapter, ScanResult)) error {
+	return a.scanWithTimeout(callback, 0)
+}
+
+// ScanWithTimeout starts a BLE scan that stops automatically after timeout.
+// A zero timeout scans until the callback calls StopScan.
+func (a *Adapter) ScanWithTimeout(callback func(*Adapter, ScanResult), timeout time.Duration) error {
+	return a.scanWithTimeout(callback, timeout)
+}
+
+func (a *Adapter) scanWithTimeout(callback func(*Adapter, ScanResult), timeout time.Duration) error {
 	if a.scanning {
 		return errScanning
 	}
@@ -63,11 +73,20 @@ func (a *Adapter) Scan(callback func(*Adapter, ScanResult)) error {
 	}
 
 	lastUpdate := time.Now().UnixNano()
+	var deadline time.Time
+	if timeout > 0 {
+		deadline = time.Now().Add(timeout)
+	}
 
 	// The event loop queues the reports. The callback runs here, so that it
 	// can call StopScan or other commands.
 	var rep hci.AdvertisementReport
 	for {
+		if !deadline.IsZero() && !time.Now().Before(deadline) {
+			_ = a.StopScan()
+			return nil
+		}
+
 		if !a.hci.NextAdvertisement(&rep) {
 			if !a.scanning {
 				return nil
