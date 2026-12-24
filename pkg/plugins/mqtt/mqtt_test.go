@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 
@@ -80,8 +81,9 @@ func TestEnsureConnectedError(t *testing.T) {
 }
 
 type brokerMessage struct {
-	topic   string
-	payload []byte
+	topic    string
+	payload  []byte
+	retained bool
 }
 
 // fakeBroker implements just enough of MQTT 3.1.1 to accept connects and QoS 1 publishes.
@@ -168,7 +170,7 @@ func (b *fakeBroker) publish(conn net.Conn, header byte, payload []byte) error {
 
 	b.mu.Lock()
 
-	b.published = append(b.published, brokerMessage{topic: topic, payload: message})
+	b.published = append(b.published, brokerMessage{topic: topic, payload: message, retained: header&0x01 != 0})
 
 	b.mu.Unlock()
 
@@ -262,6 +264,7 @@ func TestPublish(t *testing.T) {
 	require.Len(t, messages, 1)
 	assert.Equal(t, "homeassistant/sensor/bs410_person_2/state", messages[0].topic)
 	assert.Contains(t, string(messages[0].payload), `"weight":81`)
+	assert.True(t, messages[0].retained)
 }
 
 func TestAutoDiscovery(t *testing.T) {
@@ -282,6 +285,11 @@ func TestAutoDiscovery(t *testing.T) {
 	for _, message := range messages {
 		assert.Contains(t, message.topic, "homeassistant/sensor/bs410_person_2/")
 		assert.Contains(t, string(message.payload), `"state_topic":"homeassistant/sensor/bs410_person_2/state"`)
+		assert.True(t, message.retained)
+
+		if strings.HasSuffix(message.topic, "/timestamp/config") {
+			assert.NotContains(t, string(message.payload), `"state_class"`)
+		}
 	}
 
 	// The periodic resend uses the data stored by ParseData.
@@ -292,4 +300,5 @@ func TestAutoDiscovery(t *testing.T) {
 
 	last := messages[len(messages)-1]
 	assert.Equal(t, "homeassistant/sensor/bs410_person_2/state", last.topic)
+	assert.True(t, last.retained)
 }

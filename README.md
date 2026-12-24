@@ -88,6 +88,7 @@ echo 6f5427240e021907caf04ef2bdf131f0000000 | ./build/medisana-bs decode
 * `mail`: sends an HTML overview of the latest measurements. Without `TemplateFile` the built-in
   [templ](https://templ.guide) template in `views/mail` is used.
 * `mqtt`: publishes the last measurement to an MQTT broker, including Home Assistant auto discovery.
+  Discovery and state messages are retained so Home Assistant recovers them after a restart.
 
 ## Project structure
 

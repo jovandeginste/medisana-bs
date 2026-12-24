@@ -94,7 +94,7 @@ func (p *publisher) publishPerson(client *mqtt.Client, update pendingUpdate, scr
 	stateTopicName := stateTopic(identifier)
 
 	if !p.discovered[update.ID-1] {
-		publishFlags, err := mqtt.NewPublishFlags(mqtt.QoS0, false, false)
+		publishFlags, err := mqtt.NewPublishFlags(mqtt.QoS0, false, true)
 		if err != nil {
 			return err
 		}
@@ -109,7 +109,7 @@ func (p *publisher) publishPerson(client *mqtt.Client, update pendingUpdate, scr
 		p.discovered[update.ID-1] = true
 	}
 
-	publishFlags, err := mqtt.NewPublishFlags(mqtt.QoS0, false, false)
+	publishFlags, err := mqtt.NewPublishFlags(mqtt.QoS0, false, true)
 	if err != nil {
 		return err
 	}

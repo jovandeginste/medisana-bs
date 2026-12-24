@@ -44,7 +44,8 @@ const (
 var measurements = []measurement{
 	{HAValue: "name", ScaleValue: "name", Name: "Name", Icon: "card-account-details-outline", StateClass: new("")},
 	{HAValue: valueWeight, ScaleValue: valueWeight, Name: "Weight", Icon: "scale-bathroom", Unit: "kg", DeviceClass: valueWeight},
-	{HAValue: valueTimestamp, ScaleValue: valueTimestamp, Name: "Last measurement", Icon: "calendar-clock-outline", DeviceClass: valueTimestamp},
+	// A timestamp sensor must not declare the measurement state class.
+	{HAValue: valueTimestamp, ScaleValue: valueTimestamp, Name: "Last measurement", Icon: "calendar-clock-outline", StateClass: new(""), DeviceClass: valueTimestamp},
 	{HAValue: "calories", ScaleValue: "kcal", Name: "Calories", Icon: "fire", Unit: "kcal"},
 	{HAValue: "fat", ScaleValue: "fat", Name: "Fat", Icon: "account-group", Unit: "%"},
 	{HAValue: "water", ScaleValue: "tbw", Name: "Water Ratio", Icon: "water-opacity", Unit: "%"},
@@ -173,7 +174,7 @@ func (p *MQTT) broadcastAutoDiscover(person *model.PersonMetrics) error {
 		p.log.Debug("Publishing auto discovery", "measurement", m.ScaleValue, "topic", adTopic)
 		p.log.Debug("Payload", "payload", string(j))
 
-		if token := p.client.Publish(adTopic, 1, false, j); token.Wait() && token.Error() != nil {
+		if token := p.client.Publish(adTopic, 1, true, j); token.Wait() && token.Error() != nil {
 			return token.Error()
 		}
 	}
@@ -225,7 +226,7 @@ func (p *MQTT) sendLastMetric(personID int) error {
 		return err
 	}
 
-	if token := p.client.Publish(stateTopic, 1, false, j); token.Wait() && token.Error() != nil {
+	if token := p.client.Publish(stateTopic, 1, true, j); token.Wait() && token.Error() != nil {
 		return token.Error()
 	}
 
