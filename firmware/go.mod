@@ -21,7 +21,7 @@ require (
 	github.com/tinygo-org/cbgo v0.1.0 // indirect
 	github.com/tinygo-org/pio v0.3.0 // indirect
 	golang.org/x/exp v0.0.0-20260727155853-b88d891fe743 // indirect
-	golang.org/x/sys v0.23.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 )
 
 // Local fork of tinygo.org/x/bluetooth adding ATT indication support for the
